@@ -29,8 +29,12 @@ interface MediumDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insertAll(media: List<Medium>)
 
-    @Delete
-    fun deleteMedia(vararg medium: Medium)
+    @Query("SELECT full_path FROM media WHERE deleted_ts = 0 AND parent_path = :folder COLLATE NOCASE")
+    fun getCachedPaths(folder: String): List<String>
+
+    @Query("""DELETE FROM media WHERE full_path IN (:paths) AND deleted_ts = 0 AND is_favorite = 0
+        AND NOT EXISTS (SELECT 1 FROM favorites WHERE favorites.full_path = media.full_path)""")
+    fun deleteMissingPaths(paths: List<String>)
 
     @Query("DELETE FROM media WHERE full_path = :path COLLATE NOCASE")
     fun deleteMediumPath(path: String)

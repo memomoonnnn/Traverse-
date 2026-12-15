@@ -178,6 +178,7 @@ import org.fossify.gallery.helpers.TYPE_RAWS
 import org.fossify.gallery.helpers.TYPE_SVGS
 import org.fossify.gallery.helpers.TYPE_VIDEOS
 import org.fossify.gallery.helpers.getPermissionToRequest
+import org.fossify.gallery.helpers.viewerPosition
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import java.io.File
@@ -208,8 +209,8 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private var mIsOrientationLocked = false
 
     private var mMediaFiles = ArrayList<Medium>()
-    private var mFavoritePaths = ArrayList<String>()
-    private var mIgnoredPaths = ArrayList<String>()
+    private var mFavoritePaths = HashSet<String>()
+    private val mIgnoredPaths = HashSet<String>()
     private var mOriginalBrightness: Float? = null
 
     private val binding by viewBinding(ActivityMediumBinding::inflate)
@@ -231,7 +232,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         refreshMenuItems()
 
         window.decorView.setBackgroundColor(getProperBackgroundColor())
-        (MediaActivity.mMedia.clone() as ArrayList<ThumbnailItem>).filterIsInstanceTo(mMediaFiles, Medium::class.java)
+        ArrayList(MediaActivity.mMedia).filterIsInstanceTo(mMediaFiles, Medium::class.java)
 
         requestMediaPermissions {
             initViewPager(
@@ -388,7 +389,6 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         if (requestCode == REQUEST_EDIT_IMAGE && resultCode == Activity.RESULT_OK && resultData != null) {
-            mPos = -1
             mPrevHashcode = 0
             refreshViewPager()
         } else if (requestCode == REQUEST_SET_AS && resultCode == Activity.RESULT_OK) {
@@ -494,7 +494,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         binding.viewPager.onGlobalLayout {
             if (!isDestroyed) {
                 if (mMediaFiles.isNotEmpty()) {
-                    gotMedia(mMediaFiles as ArrayList<ThumbnailItem>, refetchViewPagerPosition = true)
+                    gotMedia(mMediaFiles)
                     checkSlideshowOnEnter()
                 }
             }
@@ -507,10 +507,10 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             val type = getTypeFromPath(mPath)
             val medium = Medium(null, filename, mPath, folder, 0, 0, 0, type, 0, false, 0L, 0L)
             mMediaFiles.add(medium)
-            gotMedia(mMediaFiles as ArrayList<ThumbnailItem>, refetchViewPagerPosition = true)
+            gotMedia(mMediaFiles)
         }
 
-        refreshViewPager(true)
+        refreshViewPager()
         binding.viewPager.offscreenPageLimit = 2
 
         if (config.blackBackground) {
@@ -563,7 +563,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     private fun initFavorites() {
         ensureBackgroundThread {
-            mFavoritePaths = getFavoritePaths()
+            mFavoritePaths = getFavoritePaths().toHashSet()
         }
     }
 
@@ -752,8 +752,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             mSlideshowMedia.shuffle()
             mPos = 0
         } else {
-            mPath = getCurrentPath()
-            mPos = getPositionInList(mSlideshowMedia)
+            mPos = viewerPosition(mSlideshowMedia, getCurrentPath(), 0)
         }
 
         return if (mSlideshowMedia.isEmpty()) {
@@ -1223,7 +1222,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 val media = mMediaFiles.filter { !mIgnoredPaths.contains(it.path) } as ArrayList<Medium>
                 if (media.isNotEmpty()) {
                     runOnUiThread {
-                        refreshUI(media, false)
+                        refreshUI(media)
                     }
                 }
 
@@ -1260,7 +1259,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             val media = mMediaFiles.filter { !mIgnoredPaths.contains(it.path) } as ArrayList<Medium>
             if (media.isNotEmpty()) {
                 runOnUiThread {
-                    refreshUI(media, false)
+                    refreshUI(media)
                 }
             }
 
@@ -1316,69 +1315,54 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
     }
 
-    private fun refreshViewPager(refetchPosition: Boolean = false) {
+    private fun refreshViewPager() {
         val isRandomSorting = config.getFolderSorting(mDirectory) and SORT_BY_RANDOM != 0
         if (!isRandomSorting || isExternalIntent()) {
             GetMediaAsynctask(applicationContext, mDirectory, isPickImage = false, isPickVideo = false, showAll = mShowAll) {
-                gotMedia(it, refetchViewPagerPosition = refetchPosition)
+                // A late initial scan must not replace the slideshow's filtered or shuffled playlist.
+                if (!isFinishing && !isDestroyed && !mAreSlideShowMediaVisible && !mRandomSlideshowStopped) {
+                    gotMedia(it)
+                }
             }.execute()
         }
     }
 
-    private fun gotMedia(thumbnailItems: ArrayList<ThumbnailItem>, ignorePlayingVideos: Boolean = false, refetchViewPagerPosition: Boolean = false) {
-        val media = thumbnailItems.asSequence().filter {
-            it is Medium && !mIgnoredPaths.contains(it.path)
-        }.map { it as Medium }.toMutableList() as ArrayList<Medium>
+    private fun gotMedia(thumbnailItems: List<ThumbnailItem>) {
+        val media = thumbnailItems.mapNotNullTo(ArrayList()) { item ->
+            (item as? Medium)?.takeUnless { it.path in mIgnoredPaths }
+        }
 
         if (isDirEmpty(media) || media.hashCode() == mPrevHashcode) {
             return
         }
 
         val isPlaying = (getCurrentFragment() as? VideoFragment)?.mIsPlaying == true
-        if (!ignorePlayingVideos && isPlaying && !isExternalIntent()) {
+        if (isPlaying && !isExternalIntent()) {
             return
         }
 
-        refreshUI(media, refetchViewPagerPosition)
+        refreshUI(media)
     }
 
-    private fun refreshUI(media: ArrayList<Medium>, refetchViewPagerPosition: Boolean) {
+    private fun refreshUI(media: ArrayList<Medium>) {
+        // Resolve the visible item against the new list before discarding the old one.
+        val currentPath = getCurrentMedium()?.path
+        val portrait = getPortraitPath()
+        val portraitNames = if (currentPath == null && portrait.isNotEmpty()) {
+            File(portrait).parentFile?.list()?.toSet()
+        } else {
+            null
+        }
+        mPos = viewerPosition(media, currentPath ?: mPath, mPos, portraitNames)
         mPrevHashcode = media.hashCode()
         mMediaFiles = media
 
-        if (refetchViewPagerPosition || mPos == -1) {
-            mPos = getPositionInList(media)
-            if (mPos == -1) {
-                min(mPos, media.lastIndex)
-            }
-        }
-
         updateActionbarTitle()
-        updatePagerItems(mMediaFiles.toMutableList())
+        updatePagerItems(mMediaFiles)
 
         refreshMenuItems()
         checkOrientation()
         initBottomActions()
-    }
-
-    private fun getPositionInList(items: MutableList<Medium>): Int {
-        mPos = 0
-        for ((i, medium) in items.withIndex()) {
-            val portraitPath = getPortraitPath()
-            if (portraitPath != "") {
-                val portraitPaths = File(portraitPath).parentFile?.list()
-                if (portraitPaths != null) {
-                    for (path in portraitPaths) {
-                        if (medium.name == path) {
-                            return i
-                        }
-                    }
-                }
-            } else if (medium.path.equals(mPath, true)) {
-                return i
-            }
-        }
-        return mPos
     }
 
     private fun deleteDirectoryIfEmpty() {

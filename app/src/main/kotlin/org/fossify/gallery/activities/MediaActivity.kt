@@ -22,7 +22,6 @@ import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
 import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.deleteFiles
-import org.fossify.commons.extensions.getDoesFilePathExist
 import org.fossify.commons.extensions.getFilenameFromPath
 import org.fossify.commons.extensions.getIsPathDirectory
 import org.fossify.commons.extensions.getLatestMediaByDateId
@@ -69,7 +68,6 @@ import org.fossify.gallery.extensions.deleteDBPath
 import org.fossify.gallery.extensions.directoryDB
 import org.fossify.gallery.extensions.emptyAndDisableTheRecycleBin
 import org.fossify.gallery.extensions.emptyTheRecycleBin
-import org.fossify.gallery.extensions.favoritesDB
 import org.fossify.gallery.extensions.getCachedMedia
 import org.fossify.gallery.extensions.getHumanizedFilename
 import org.fossify.gallery.extensions.isDownloadsFolder
@@ -78,6 +76,7 @@ import org.fossify.gallery.extensions.launchCamera
 import org.fossify.gallery.extensions.launchSettings
 import org.fossify.gallery.extensions.launchGesturePlayer
 import org.fossify.gallery.extensions.mediaDB
+import org.fossify.gallery.extensions.pruneMissingMedia
 import org.fossify.gallery.extensions.movePathsInRecycleBin
 import org.fossify.gallery.extensions.openPath
 import org.fossify.gallery.extensions.openRecycleBin
@@ -695,19 +694,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 try {
                     gotMedia(newMedia, false)
 
-                    // remove cached files that are no longer valid for whatever reason
-                    val newPaths = newMedia.mapNotNull { it as? Medium }.map { it.path }
-                    oldMedia
-                        .mapNotNull { it as? Medium }
-                        .filter { !newPaths.contains(it.path) }
-                        .forEach {
-                            if (mPath == FAVORITES && getDoesFilePathExist(it.path)) {
-                                favoritesDB.deleteFavoritePath(it.path)
-                                mediaDB.updateFavorite(it.path, false)
-                            } else {
-                                mediaDB.deleteMediumPath(it.path)
-                            }
-                        }
+                    if (mPath != FAVORITES && mPath != RECYCLE_BIN && oldMedia.isNotEmpty()) {
+                        pruneMissingMedia(oldMedia.asSequence().filterIsInstance<Medium>().map { it.path }, newMedia)
+                    }
                 } catch (e: Exception) {
                 }
             }
@@ -1023,8 +1012,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         mLatestMediaId = getLatestMediaId()
         mLatestMediaDateId = getLatestMediaByDateId()
         if (!isFromCache) {
-            val mediaToInsert = mMedia
-                .filter { it is Medium && it.deletedTS == 0L }.map { it as Medium }
+            val mediaToInsert = media.mapNotNull { item ->
+                (item as? Medium)?.takeIf { it.deletedTS == 0L }
+            }
             Thread {
                 try {
                     mediaDB.insertAll(mediaToInsert)
@@ -1082,7 +1072,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 return@deleteFiles
             }
 
-            mMedia.removeAll { filtered.map { it.path }.contains((it as? Medium)?.path) }
+            val removedPaths = filtered.mapTo(HashSet()) { it.path }
+            mMedia.removeAll { it is Medium && it.path in removedPaths }
 
             ensureBackgroundThread {
                 val useRecycleBin = config.useRecycleBin
