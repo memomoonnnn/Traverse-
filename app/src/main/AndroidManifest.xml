@@ -44,6 +44,8 @@
     <application
         android:name="org.fossify.gallery.App"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/index_backup_rules"
+        android:dataExtractionRules="@xml/index_extraction_rules"
         android:appCategory="image"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_launcher_name"

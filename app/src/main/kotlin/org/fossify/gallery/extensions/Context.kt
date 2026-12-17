@@ -56,24 +56,15 @@ import org.fossify.commons.extensions.isRawFast
 import org.fossify.commons.extensions.isSvg
 import org.fossify.commons.extensions.isVideoFast
 import org.fossify.commons.extensions.isWebP
-import org.fossify.commons.extensions.normalizeString
 import org.fossify.commons.extensions.otgPath
 import org.fossify.commons.extensions.recycleBinPath
 import org.fossify.commons.extensions.sdCardPath
 import org.fossify.commons.extensions.toast
-import org.fossify.commons.helpers.AlphanumericComparator
+import org.fossify.gallery.helpers.sortDirectories
 import org.fossify.commons.helpers.FAVORITES
 import org.fossify.commons.helpers.NOMEDIA
-import org.fossify.commons.helpers.SORT_BY_COUNT
 import org.fossify.commons.helpers.SORT_BY_CUSTOM
-import org.fossify.commons.helpers.SORT_BY_DATE_MODIFIED
-import org.fossify.commons.helpers.SORT_BY_DATE_TAKEN
-import org.fossify.commons.helpers.SORT_BY_NAME
-import org.fossify.commons.helpers.SORT_BY_PATH
 import org.fossify.commons.helpers.SORT_BY_RANDOM
-import org.fossify.commons.helpers.SORT_BY_SIZE
-import org.fossify.commons.helpers.SORT_DESCENDING
-import org.fossify.commons.helpers.SORT_USE_NUMERIC_VALUE
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.sumByLong
 import org.fossify.commons.views.MySquareImageView
@@ -81,10 +72,6 @@ import org.fossify.gallery.R
 import org.fossify.gallery.asynctasks.GetMediaAsynctask
 import org.fossify.gallery.databases.GalleryDatabase
 import org.fossify.gallery.helpers.Config
-import org.fossify.gallery.helpers.GROUP_BY_DATE_TAKEN_DAILY
-import org.fossify.gallery.helpers.GROUP_BY_DATE_TAKEN_MONTHLY
-import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_DAILY
-import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_MONTHLY
 import org.fossify.gallery.helpers.IsoTypeReader
 import org.fossify.gallery.helpers.LOCATION_INTERNAL
 import org.fossify.gallery.helpers.LOCATION_OTG
@@ -108,6 +95,10 @@ import org.fossify.gallery.helpers.TYPE_SVGS
 import org.fossify.gallery.helpers.TYPE_VIDEOS
 import org.fossify.gallery.interfaces.DateTakensDao
 import org.fossify.gallery.interfaces.DirectoryDao
+import org.fossify.gallery.index.libraryIndex
+import org.fossify.gallery.index.Diagnostics
+import org.fossify.gallery.index.remapChild
+import org.fossify.gallery.index.canReadIndex
 import org.fossify.gallery.interfaces.FavoritesDao
 import org.fossify.gallery.interfaces.MediumDao
 import org.fossify.gallery.interfaces.WidgetsDao
@@ -122,8 +113,6 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
 
 val Context.audioManager get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -198,61 +187,7 @@ fun Context.getSortedDirectories(source: ArrayList<Directory>): ArrayList<Direct
         return newDirsOrdered
     }
 
-    dirs.sortWith { o1, o2 ->
-        o1 as Directory
-        o2 as Directory
-
-        var result = when {
-            sorting and SORT_BY_NAME != 0 -> {
-                if (o1.sortValue.isEmpty()) {
-                    o1.sortValue = o1.name.lowercase(Locale.getDefault())
-                }
-
-                if (o2.sortValue.isEmpty()) {
-                    o2.sortValue = o2.name.lowercase(Locale.getDefault())
-                }
-
-                if (sorting and SORT_USE_NUMERIC_VALUE != 0) {
-                    AlphanumericComparator().compare(
-                        string1 = o1.sortValue.normalizeString().lowercase(Locale.getDefault()),
-                        string2 = o2.sortValue.normalizeString().lowercase(Locale.getDefault())
-                    )
-                } else {
-                    o1.sortValue.normalizeString().lowercase(Locale.getDefault())
-                        .compareTo(o2.sortValue.normalizeString().lowercase(Locale.getDefault()))
-                }
-            }
-
-            sorting and SORT_BY_PATH != 0 -> {
-                if (o1.sortValue.isEmpty()) {
-                    o1.sortValue = o1.path.lowercase(Locale.getDefault())
-                }
-
-                if (o2.sortValue.isEmpty()) {
-                    o2.sortValue = o2.path.lowercase(Locale.getDefault())
-                }
-
-                if (sorting and SORT_USE_NUMERIC_VALUE != 0) {
-                    AlphanumericComparator().compare(
-                        string1 = o1.sortValue.lowercase(Locale.getDefault()),
-                        string2 = o2.sortValue.lowercase(Locale.getDefault())
-                    )
-                } else {
-                    o1.sortValue.lowercase(Locale.getDefault())
-                        .compareTo(o2.sortValue.lowercase(Locale.getDefault()))
-                }
-            }
-
-            // SORT_BY_SIZE, SORT_BY_COUNT, SORT_BY_DATE_MODIFIED are numerical
-            else -> (o1.sortValue.toLongOrNull() ?: 0).compareTo(o2.sortValue.toLongOrNull() ?: 0)
-        }
-
-        if (sorting and SORT_DESCENDING != 0) {
-            result *= -1
-        }
-        result
-    }
-
+    sortDirectories(dirs, sorting)
     return movePinnedDirectoriesToFront(dirs)
 }
 
@@ -262,7 +197,7 @@ fun Context.getDirsToShow(
     currentPathPrefix: String
 ): ArrayList<Directory> {
     return if (config.groupDirectSubfolders) {
-        val ascending = config.sorting.isSortingAscending()
+        val ascending = config.directorySorting.isSortingAscending()
         val parentDirs = groupDirectories(dirs, currentPathPrefix, ascending) { directory ->
             directory.name = getFolderNameFromPath(directory.path)
             directory.location = getPathLocation(directory.path)
@@ -287,7 +222,7 @@ fun Context.getNoMediaFolders(callback: (folders: ArrayList<String>) -> Unit) {
     }
 }
 
-fun Context.getNoMediaFoldersSync(): ArrayList<String> {
+fun Context.getNoMediaFoldersSync(cancellation: android.os.CancellationSignal? = null): ArrayList<String> {
     val folders = ArrayList<String>()
 
     val uri = Files.getContentUri("external")
@@ -299,7 +234,7 @@ fun Context.getNoMediaFoldersSync(): ArrayList<String> {
 
     var cursor: Cursor? = null
     try {
-        cursor = contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
+        cursor = contentResolver.query(uri, projection, selection, selectionArgs, sortOrder, cancellation)
         if (cursor?.moveToFirst() == true) {
             do {
                 val path = cursor.getStringValue(Files.FileColumns.DATA) ?: continue
@@ -310,7 +245,7 @@ fun Context.getNoMediaFoldersSync(): ArrayList<String> {
                 ) {
                     folders.add(noMediaFile.parent)
                 }
-            } while (cursor.moveToNext())
+            } while (cancellation?.isCanceled != true && cursor.moveToNext())
         }
     } catch (ignored: Exception) {
     } finally {
@@ -327,6 +262,7 @@ fun Context.rescanFolderMedia(path: String) {
 }
 
 fun Context.rescanFolderMediaSync(path: String) {
+    libraryIndex.changed(path)
     getCachedMedia(path) { cached ->
         GetMediaAsynctask(
             context = applicationContext,
@@ -624,86 +560,102 @@ fun Context.getCachedDirectories(
     callback: (ArrayList<Directory>) -> Unit,
 ) {
     ensureBackgroundThread {
-        try {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
-        } catch (ignored: Exception) {
-        }
-
-        val directories = try {
-            directoryDB.getAll() as ArrayList<Directory>
-        } catch (e: Exception) {
-            ArrayList()
-        }
-
-        if (!config.showRecycleBinAtFolders) {
-            directories.removeAll { it.isRecycleBin() }
-        }
-
-        val shouldShowHidden = config.shouldShowHidden || forceShowHidden
-        val excludedPaths = if (config.temporarilyShowExcluded || forceShowExcluded) {
-            HashSet()
-        } else {
-            config.excludedFolders
-        }
-
-        val includedPaths = config.includedFolders
-
-        val folderNoMediaStatuses = HashMap<String, Boolean>()
-        val noMediaFolders = getNoMediaFoldersSync()
-        noMediaFolders.forEach { folder ->
-            folderNoMediaStatuses["$folder/$NOMEDIA"] = true
-        }
-
-        var filteredDirectories = directories.filter {
-            it.path.shouldFolderBeVisible(
-                excludedPaths = excludedPaths,
-                includedPaths = includedPaths,
-                showHidden = shouldShowHidden,
-                folderNoMediaStatuses = folderNoMediaStatuses
-            ) { path, hasNoMedia ->
-                folderNoMediaStatuses[path] = hasNoMedia
-            }
-        } as ArrayList<Directory>
-
-        val filterMedia = config.filterMedia
-        filteredDirectories = (when {
-            getVideosOnly -> filteredDirectories.filter { it.types and TYPE_VIDEOS != 0 }
-            getImagesOnly -> filteredDirectories.filter { it.types and TYPE_IMAGES != 0 }
-            else -> filteredDirectories.filter {
-                (filterMedia and TYPE_IMAGES != 0 && it.types and TYPE_IMAGES != 0)
-                        || (filterMedia and TYPE_VIDEOS != 0 && it.types and TYPE_VIDEOS != 0)
-                        || (filterMedia and TYPE_GIFS != 0 && it.types and TYPE_GIFS != 0)
-                        || (filterMedia and TYPE_RAWS != 0 && it.types and TYPE_RAWS != 0)
-                        || (filterMedia and TYPE_SVGS != 0 && it.types and TYPE_SVGS != 0)
-                        || (filterMedia and TYPE_PORTRAITS != 0 && it.types and TYPE_PORTRAITS != 0)
-            }
-        }) as ArrayList<Directory>
-
-        if (shouldShowHidden) {
-            val hiddenString = resources.getString(R.string.hidden)
-            filteredDirectories.forEach {
-                val noMediaPath = "${it.path}/$NOMEDIA"
-                val hasNoMedia = if (folderNoMediaStatuses.keys.contains(noMediaPath)) {
-                    folderNoMediaStatuses[noMediaPath]!!
-                } else {
-                    it.path.doesThisOrParentHaveNoMedia(folderNoMediaStatuses) { path, hasNoMedia ->
-                        val newPath = "$path/$NOMEDIA"
-                        folderNoMediaStatuses[newPath] = hasNoMedia
-                    }
-                }
-
-                it.name = if (hasNoMedia && !it.path.isThisOrParentIncluded(includedPaths)) {
-                    "${it.name.removeSuffix(hiddenString).trim()} $hiddenString"
-                } else {
-                    it.name.removeSuffix(hiddenString).trim()
-                }
-            }
-        }
-
-        val clone = filteredDirectories.clone() as ArrayList<Directory>
-        callback(clone.distinctBy { it.path.getDistinctPath() } as ArrayList<Directory>)
-        removeInvalidDBDirectories(filteredDirectories)
+        val dirs = cachedDirectoriesSync(getVideosOnly, getImagesOnly, forceShowHidden, forceShowExcluded)
+        callback(dirs)
+        removeInvalidDBDirectories(dirs)
     }
+}
+
+internal fun Context.cachedDirectoriesSync(
+    getVideosOnly: Boolean,
+    getImagesOnly: Boolean,
+    forceShowHidden: Boolean = false,
+    forceShowExcluded: Boolean = false
+): ArrayList<Directory> {
+    try {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
+    } catch (ignored: Exception) {
+    }
+
+    val directories = try {
+        val indexed = if (forceShowHidden || forceShowExcluded) null else runCatching {
+            libraryIndex.cachedDirectories()
+        }.onFailure { Diagnostics.event("folder cache unavailable", it) }.getOrNull()
+        when {
+            !canReadIndex() -> arrayListOf()
+            indexed != null -> indexed.apply { addAll(directoryDB.byPaths(listOf(FAVORITES, RECYCLE_BIN))) }
+            else -> ArrayList(directoryDB.getAll())
+        }
+    } catch (e: Exception) {
+        ArrayList()
+    }
+
+    if (!config.showRecycleBinAtFolders) {
+        directories.removeAll { it.isRecycleBin() }
+    }
+
+    val shouldShowHidden = config.shouldShowHidden || forceShowHidden
+    val excludedPaths = if (config.temporarilyShowExcluded || forceShowExcluded) {
+        HashSet()
+    } else {
+        config.excludedFolders
+    }
+
+    val includedPaths = config.includedFolders
+
+    val folderNoMediaStatuses = HashMap<String, Boolean>()
+    val noMediaFolders = getNoMediaFoldersSync()
+    noMediaFolders.forEach { folder ->
+        folderNoMediaStatuses["$folder/$NOMEDIA"] = true
+    }
+
+    var filteredDirectories = directories.filter {
+        it.path.shouldFolderBeVisible(
+            excludedPaths = excludedPaths,
+            includedPaths = includedPaths,
+            showHidden = shouldShowHidden,
+            folderNoMediaStatuses = folderNoMediaStatuses
+        ) { path, hasNoMedia ->
+            folderNoMediaStatuses[path] = hasNoMedia
+        }
+    } as ArrayList<Directory>
+
+    val filterMedia = config.filterMedia
+    filteredDirectories = (when {
+        getVideosOnly -> filteredDirectories.filter { it.types and TYPE_VIDEOS != 0 }
+        getImagesOnly -> filteredDirectories.filter { it.types and TYPE_IMAGES != 0 }
+        else -> filteredDirectories.filter {
+            (filterMedia and TYPE_IMAGES != 0 && it.types and TYPE_IMAGES != 0)
+                    || (filterMedia and TYPE_VIDEOS != 0 && it.types and TYPE_VIDEOS != 0)
+                    || (filterMedia and TYPE_GIFS != 0 && it.types and TYPE_GIFS != 0)
+                    || (filterMedia and TYPE_RAWS != 0 && it.types and TYPE_RAWS != 0)
+                    || (filterMedia and TYPE_SVGS != 0 && it.types and TYPE_SVGS != 0)
+                    || (filterMedia and TYPE_PORTRAITS != 0 && it.types and TYPE_PORTRAITS != 0)
+        }
+    }) as ArrayList<Directory>
+
+    if (shouldShowHidden) {
+        val hiddenString = resources.getString(R.string.hidden)
+        filteredDirectories.forEach {
+            val noMediaPath = "${it.path}/$NOMEDIA"
+            val hasNoMedia = if (folderNoMediaStatuses.keys.contains(noMediaPath)) {
+                folderNoMediaStatuses[noMediaPath]!!
+            } else {
+                it.path.doesThisOrParentHaveNoMedia(folderNoMediaStatuses) { path, hasNoMedia ->
+                    val newPath = "$path/$NOMEDIA"
+                    folderNoMediaStatuses[newPath] = hasNoMedia
+                }
+            }
+
+            it.name = if (hasNoMedia && !it.path.isThisOrParentIncluded(includedPaths)) {
+                "${it.name.removeSuffix(hiddenString).trim()} $hiddenString"
+            } else {
+                it.name.removeSuffix(hiddenString).trim()
+            }
+        }
+    }
+
+    return ArrayList(filteredDirectories.distinctBy { it.path.getDistinctPath() })
 }
 
 fun Context.getCachedMedia(
@@ -714,6 +666,19 @@ fun Context.getCachedMedia(
 ) {
     ensureBackgroundThread {
         val mediaFetcher = MediaFetcher(this)
+        if (!canReadIndex() || path == FAVORITES) {
+            // The legacy cache can contain unavailable or no longer granted paths.
+            callback(arrayListOf())
+            return@ensureBackgroundThread
+        }
+        if (!getImagesOnly && !getVideosOnly) {
+            libraryIndex.read(path, path.isEmpty(), fresh = false)?.let { indexed ->
+                val sortPath = path.ifEmpty { SHOW_ALL }
+                mediaFetcher.sortMedia(indexed, config.getFolderSorting(sortPath))
+                callback(mediaFetcher.groupMedia(indexed, sortPath))
+                return@ensureBackgroundThread
+            }
+        }
         val foldersToScan = if (path.isEmpty()) {
             mediaFetcher.getFoldersToScan()
         } else {
@@ -721,9 +686,6 @@ fun Context.getCachedMedia(
         }
 
         var media = ArrayList<Medium>()
-        if (path == FAVORITES) {
-            media.addAll(mediaDB.getFavorites())
-        }
 
         if (path == RECYCLE_BIN) {
             media.addAll(getUpdatedDeletedMedia())
@@ -807,10 +769,36 @@ fun Context.updateDBMediaPath(oldPath: String, newPath: String) {
     val newFilename = newPath.getFilenameFromPath()
     val newParentPath = newPath.getParentPath()
     try {
-        mediaDB.updateMedium(newFilename, newPath, newParentPath, oldPath)
-        favoritesDB.updateFavorite(newFilename, newPath, newParentPath, oldPath)
-    } catch (ignored: Exception) {
+        GalleryDatabase.getInstance(applicationContext).runInTransaction {
+            mediaDB.updateMedium(oldPath, newParentPath, newFilename, newPath)
+            favoritesDB.updateFavorite(newFilename, newPath, newParentPath, oldPath)
+        }
+        libraryIndex.moved(oldPath, newPath)
+    } catch (e: Exception) {
+        android.util.Log.w("Gallery", "Could not update a moved item", e)
     }
+}
+
+fun Context.directoryRenamed(from: String, to: String) {
+    GalleryDatabase.getInstance(applicationContext).runInTransaction {
+        favoritesDB.getAllFavoritePaths().forEach { path ->
+            val next = remapChild(path, from, to) ?: return@forEach
+            favoritesDB.updateFavorite(next.getFilenameFromPath(), next, next.getParentPath(), path)
+            mediaDB.updateMedium(path, next.getParentPath(), next.getFilenameFromPath(), next)
+        }
+    }
+    if (!from.equals(to, ignoreCase = true)) {
+        if (config.hasCustomSorting(from)) {
+            config.saveCustomSorting(to, config.getFolderSorting(from))
+            config.removeCustomSorting(from)
+        }
+        if (config.hasCustomGrouping(from)) {
+            config.saveFolderGrouping(to, config.getFolderGrouping(from))
+            config.removeFolderGrouping(from)
+        }
+    }
+    libraryIndex.changed(from)
+    libraryIndex.changed(to)
 }
 
 fun Context.updateDBDirectory(directory: Directory) {
@@ -837,7 +825,7 @@ fun Context.getOTGFolderChildrenNames(path: String): MutableList<String?>? {
 
 fun Context.getFavoritePaths(): ArrayList<String> {
     return try {
-        favoritesDB.getValidFavoritePaths() as ArrayList<String>
+        ArrayList(favoritesDB.getAllFavoritePaths())
     } catch (e: Exception) {
         ArrayList()
     }
@@ -849,10 +837,13 @@ fun Context.getFavoriteFromPath(path: String): Favorite {
 
 fun Context.updateFavorite(path: String, isFavorite: Boolean) {
     try {
-        if (isFavorite) {
-            favoritesDB.insert(getFavoriteFromPath(path))
-        } else {
-            favoritesDB.deleteFavoritePath(path)
+        GalleryDatabase.getInstance(applicationContext).runInTransaction {
+            if (isFavorite) {
+                favoritesDB.insert(getFavoriteFromPath(path))
+            } else {
+                favoritesDB.deleteFavoritePath(path)
+            }
+            mediaDB.updateFavorite(path, isFavorite)
         }
     } catch (e: Exception) {
         toast(org.fossify.commons.R.string.unknown_error_occurred)
@@ -874,6 +865,7 @@ fun Context.getUpdatedDeletedMedia(): ArrayList<Medium> {
 }
 
 fun Context.deleteDBPath(path: String) {
+    libraryIndex.changed(path.getParentPath())
     deleteMediumWithPath(path.replaceFirst(recycleBinPath, RECYCLE_BIN))
 }
 
@@ -966,6 +958,7 @@ fun Context.parseFileChannel(
 }
 
 fun Context.addPathToDB(path: String) {
+    libraryIndex.changed(path.getParentPath())
     ensureBackgroundThread {
         if (!getDoesFilePathExist(path)) {
             return@ensureBackgroundThread
@@ -1033,128 +1026,25 @@ fun Context.createDirectoryFromMedia(
     }
 
     val isSortingAscending = config.directorySorting.isSortingAscending()
-    val defaultMedium = Medium(0, "", "", "", 0L, 0L, 0L, 0, 0, false, 0L, 0L)
-    val firstItem = curMedia.firstOrNull() ?: defaultMedium
-    val lastItem = curMedia.lastOrNull() ?: defaultMedium
     val dirName = checkAppendingHidden(path, hiddenString, includedFolders, noMediaFolders)
-    val lastModified = if (isSortingAscending) {
-        min(firstItem.modified, lastItem.modified)
-    } else {
-        max(firstItem.modified, lastItem.modified)
-    }
-
-    val dateTaken = if (isSortingAscending) {
-        min(firstItem.taken, lastItem.taken)
-    } else {
-        max(firstItem.taken, lastItem.taken)
-    }
+    val lastModified = if (isSortingAscending) curMedia.minOfOrNull { it.modified } else curMedia.maxOfOrNull { it.modified }
+    val dateTaken = if (isSortingAscending) curMedia.minOfOrNull { it.taken } else curMedia.maxOfOrNull { it.taken }
 
     val size = if (getProperFileSize) curMedia.sumByLong { it.size } else 0L
     val mediaTypes = curMedia.getDirMediaTypes()
-    val count = curMedia.size
-    val sortValue = getDirectorySortingValue(curMedia, path, dirName, size, count)
     return Directory(
         id = null,
         path = path,
         tmb = thumbnail!!,
         name = dirName,
         mediaCnt = curMedia.size,
-        modified = lastModified,
-        taken = dateTaken,
+        modified = lastModified ?: 0L,
+        taken = dateTaken ?: 0L,
         size = size,
         location = getPathLocation(path),
         types = mediaTypes,
-        sortValue = sortValue
+        sortValue = ""
     )
-}
-
-fun Context.getDirectorySortingValue(
-    media: ArrayList<Medium>,
-    path: String,
-    name: String,
-    size: Long,
-    count: Int
-): String {
-    val sorting = config.directorySorting
-    val sorted = when {
-        sorting and SORT_BY_NAME != 0 -> return name
-        sorting and SORT_BY_PATH != 0 -> return path
-        sorting and SORT_BY_SIZE != 0 -> return size.toString()
-        sorting and SORT_BY_COUNT != 0 -> return count.toString()
-        sorting and SORT_BY_DATE_MODIFIED != 0 -> media.sortedBy { it.modified }
-        sorting and SORT_BY_DATE_TAKEN != 0 -> media.sortedBy { it.taken }
-        else -> media
-    }
-
-    val relevantMedium = if (sorting.isSortingAscending()) {
-        sorted.firstOrNull() ?: return ""
-    } else {
-        sorted.lastOrNull() ?: return ""
-    }
-
-    val result: Any = when {
-        sorting and SORT_BY_DATE_MODIFIED != 0 -> relevantMedium.modified
-        sorting and SORT_BY_DATE_TAKEN != 0 -> relevantMedium.taken
-        else -> 0
-    }
-
-    return result.toString()
-}
-
-fun Context.updateDirectoryPath(path: String) {
-    val mediaFetcher = MediaFetcher(applicationContext)
-    val getImagesOnly = false
-    val getVideosOnly = false
-    val hiddenString = getString(R.string.hidden)
-    val albumCovers = config.parseAlbumCovers()
-    val includedFolders = config.includedFolders
-    val noMediaFolders = getNoMediaFoldersSync()
-
-    val sorting = config.getFolderSorting(path)
-    val grouping = config.getFolderGrouping(path)
-    val getProperDateTaken = config.directorySorting and SORT_BY_DATE_TAKEN != 0
-            || sorting and SORT_BY_DATE_TAKEN != 0
-            || grouping and GROUP_BY_DATE_TAKEN_DAILY != 0
-            || grouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0
-
-    val getProperLastModified = config.directorySorting and SORT_BY_DATE_MODIFIED != 0
-            || sorting and SORT_BY_DATE_MODIFIED != 0
-            || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
-            || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
-
-    val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
-
-    val lastModifieds = if (getProperLastModified) {
-        mediaFetcher.getFolderLastModifieds(path)
-    } else {
-        HashMap()
-    }
-
-    val dateTakens = mediaFetcher.getFolderDateTakens(path)
-    val favoritePaths = getFavoritePaths().toSet()
-    val curMedia = mediaFetcher.getFilesFrom(
-        curPath = path,
-        isPickImage = getImagesOnly,
-        isPickVideo = getVideosOnly,
-        getProperDateTaken = getProperDateTaken,
-        getProperLastModified = getProperLastModified,
-        getProperFileSize = getProperFileSize,
-        favoritePaths = favoritePaths,
-        getVideoDurations = false,
-        lastModifieds = lastModifieds,
-        dateTakens = dateTakens,
-        android11Files = null
-    )
-    val directory = createDirectoryFromMedia(
-        path = path,
-        curMedia = curMedia,
-        albumCovers = albumCovers,
-        hiddenString = hiddenString,
-        includedFolders = includedFolders,
-        getProperFileSize = getProperFileSize,
-        noMediaFolders = noMediaFolders
-    )
-    updateDBDirectory(directory)
 }
 
 fun Context.getFileDateTaken(path: String): Long {

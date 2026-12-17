@@ -1,0 +1,198 @@
+package org.fossify.gallery.index
+
+import android.content.Context
+import androidx.room.*
+import org.fossify.gallery.models.Directory
+import org.fossify.gallery.models.Medium
+import java.io.File
+
+// Index IDs belong to this database only. Never pass them to gallery.db as Medium.id.
+@Entity(tableName = "albums", indices = [Index("parent"), Index("scope")])
+data class AlbumRow(
+    @PrimaryKey val folder: String,
+    val parent: String,
+    val stamp: Long,
+    val scope: String,
+    val presentation: String,
+    @Embedded(prefix = "album_") val summary: Directory
+)
+
+@Entity(
+    tableName = "files",
+    indices = [
+        Index("full_path", unique = true),
+        Index("folder", "filename"), Index("folder", "last_modified"), Index("folder", "date_taken"),
+        Index("media_store_id")
+    ]
+)
+data class FileRow(
+    @PrimaryKey(autoGenerate = true) val fileKey: Long = 0,
+    val folder: String,
+    @Embedded val medium: Medium
+)
+
+data class FolderDates(
+    val folder: String, val firstModified: Long, val lastModified: Long, val firstTaken: Long, val lastTaken: Long
+) {
+    fun applyTo(album: Directory, ascending: Boolean) = album.copy(
+        modified = if (ascending) firstModified else lastModified,
+        taken = if (ascending) firstTaken else lastTaken
+    )
+}
+
+data class IndexedDate(val full_path: String, val date_taken: Long)
+
+data class FileIdentity(val fileKey: Long, val full_path: String)
+
+@Entity(tableName = "branches", indices = [Index("parent")])
+data class Branch(
+    @PrimaryKey val path: String,
+    val parent: String,
+    val stamp: Long,
+    val hasMedia: Boolean
+)
+
+@Entity(tableName = "sync_state")
+data class SyncState(
+    @PrimaryKey val id: Int = 1,
+    val completed: Long = 0,
+    val scope: String = "",
+    val generation: String = "",
+    val status: String = "empty"
+)
+
+@Dao
+abstract class IndexDao {
+    @Query("SELECT * FROM sync_state WHERE id = 1")
+    abstract fun state(): SyncState?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putState(state: SyncState)
+
+    @Query("SELECT * FROM albums")
+    abstract fun albums(): List<AlbumRow>
+
+    @Query("SELECT * FROM albums WHERE folder = :folder")
+    abstract fun album(folder: String): AlbumRow?
+
+    @Query("SELECT COUNT(*) FROM albums")
+    abstract fun albumCount(): Int
+
+    @Query("SELECT COUNT(*) FROM files")
+    abstract fun fileCount(): Int
+
+    @Query("SELECT * FROM branches")
+    abstract fun branches(): List<Branch>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun saveBranches(branches: List<Branch>)
+
+    @Query("DELETE FROM branches WHERE path IN (:paths)")
+    abstract fun removeBranches(paths: List<String>)
+
+    @Query("""SELECT folder, MIN(last_modified) AS firstModified, MAX(last_modified) AS lastModified,
+        MIN(date_taken) AS firstTaken, MAX(date_taken) AS lastTaken FROM files GROUP BY folder""")
+    abstract fun folderDates(): List<FolderDates>
+
+    @Query("SELECT * FROM files WHERE folder = :folder")
+    abstract fun files(folder: String): List<FileRow>
+
+    @Query("SELECT * FROM files WHERE folder IN (:folders)")
+    abstract fun filesIn(folders: List<String>): List<FileRow>
+
+    @Query("SELECT * FROM files WHERE full_path IN (:paths)")
+    abstract fun favoriteFiles(paths: List<String>): List<FileRow>
+
+    @Query("SELECT full_path, date_taken FROM files WHERE full_path IN (:paths)")
+    abstract fun favoriteDates(paths: List<String>): List<IndexedDate>
+
+    @Query("SELECT fileKey, full_path FROM files WHERE folder = :folder")
+    abstract fun keys(folder: String): List<FileIdentity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putAlbum(album: AlbumRow)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putFiles(files: List<FileRow>)
+
+    @Query("DELETE FROM files WHERE folder = :folder")
+    abstract fun clearFiles(folder: String)
+
+    @Query("DELETE FROM albums WHERE folder = :folder")
+    abstract fun clearAlbum(folder: String)
+
+    @Query("UPDATE albums SET stamp = -1 WHERE folder = :folder")
+    abstract fun invalidate(folder: String)
+
+    @Query("UPDATE OR REPLACE files SET folder = :parent, parent_path = :parent, full_path = :newPath, filename = :name WHERE full_path = :oldPath")
+    abstract fun move(oldPath: String, newPath: String, parent: String, name: String)
+
+    @Transaction
+    open fun moveFile(oldPath: String, newPath: String) {
+        val dest = File(newPath)
+        val parent = dest.parent ?: return
+        move(oldPath, newPath, parent, dest.name)
+        invalidate(File(oldPath).parent.orEmpty())
+        invalidate(parent)
+    }
+
+    @Transaction
+    open fun remove(folder: String) {
+        clearFiles(folder)
+        clearAlbum(folder)
+    }
+
+    // Each directory is a checkpoint. A cancelled scan never commits half a directory.
+    @Transaction
+    open fun replace(album: AlbumRow, items: List<Medium>) {
+        val ids = keys(album.folder).associate { it.full_path to it.fileKey }
+        clearFiles(album.folder)
+        items.chunked(500).forEach { batch ->
+            putFiles(batch.map { FileRow(ids[it.path] ?: 0L, album.folder, it) })
+        }
+        putAlbum(album)
+    }
+}
+
+@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class], version = 1, exportSchema = false)
+abstract class IndexDatabase : RoomDatabase() {
+    abstract fun index(): IndexDao
+
+    companion object {
+        @Volatile private var resetInProcess = false
+        @Volatile private var instance: IndexDatabase? = null
+
+        private fun files(context: Context) =
+            IndexFiles(checkNotNull(context.getDatabasePath(IndexFiles.NAME).parentFile), context.noBackupFilesDir)
+
+        fun get(context: Context): IndexDatabase = instance ?: synchronized(this) {
+            instance ?: run {
+                if (!resetInProcess) files(context).recover()
+                Room.databaseBuilder(context.applicationContext, IndexDatabase::class.java, IndexFiles.NAME)
+                    .build().also { instance = it }
+            }
+        }
+
+        @Synchronized
+        fun requestReset(context: Context) {
+            resetInProcess = true
+            try {
+                files(context).request()
+            } catch (e: Exception) {
+                resetInProcess = false
+                throw e
+            }
+        }
+
+        @Synchronized
+        fun recreate(context: Context) {
+            instance?.close()
+            instance = null
+            resetInProcess = false
+            // Force Room to create and validate the new schema, even without gallery permission.
+            get(context).index().state()
+        }
+
+        fun bytes(context: Context) = files(context).bytes()
+    }
+}

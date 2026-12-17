@@ -1308,6 +1308,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 name = it.getFilenameFromPath()
             }
 
+            if (mFavoritePaths.remove(oldPath)) mFavoritePaths.add(it)
             ensureBackgroundThread {
                 updateDBMediaPath(oldPath, it)
             }

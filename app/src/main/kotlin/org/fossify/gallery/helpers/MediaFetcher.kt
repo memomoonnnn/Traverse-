@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Environment
 import android.provider.BaseColumns
 import android.provider.MediaStore
@@ -15,6 +16,8 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.gallery.R
 import org.fossify.gallery.extensions.*
+import org.fossify.gallery.index.favoriteFiles
+import org.fossify.gallery.index.libraryIndex
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import org.fossify.gallery.models.ThumbnailSection
@@ -25,15 +28,38 @@ import java.util.Locale
 class MediaFetcher(val context: Context) {
     @Volatile
     var shouldStop = false
+    internal val cancellation = CancellationSignal()
+
+    internal fun cancelScan() {
+        shouldStop = true
+        cancellation.cancel()
+    }
+
+    private fun queryMedia(
+        uri: Uri, projection: Array<String>, selection: String? = null, args: Array<String>? = null,
+        visit: (Cursor) -> Unit
+    ) {
+        if (shouldStop) return
+        try {
+            context.contentResolver.query(uri, projection, selection, args, null, cancellation)?.use { cursor ->
+                while (!shouldStop && cursor.moveToNext()) visit(cursor)
+            }
+        } catch (e: android.os.OperationCanceledException) {
+            if (!shouldStop) throw e
+        } catch (e: SecurityException) {
+            if (!shouldStop) android.util.Log.w("MediaFetcher", "Cannot read media metadata", e)
+        }
+    }
 
     // on Android 11 we fetch all files at once from MediaStore and have it split by folder, use it if available
     fun getFilesFrom(
         curPath: String, isPickImage: Boolean, isPickVideo: Boolean, getProperDateTaken: Boolean, getProperLastModified: Boolean,
         getProperFileSize: Boolean, favoritePaths: Set<String>, getVideoDurations: Boolean,
-        lastModifieds: Map<String, Long>, dateTakens: Map<String, Long>, android11Files: HashMap<String, ArrayList<Medium>>?
+        lastModifieds: Map<String, Long>, dateTakens: Map<String, Long>, android11Files: HashMap<String, ArrayList<Medium>>?,
+        onFavoriteChecked: ((Int) -> Unit)? = null
     ): ArrayList<Medium> {
         val filterMedia = context.config.filterMedia
-        if (filterMedia == 0) {
+        if (filterMedia == 0 || curPath == FAVORITES && favoritePaths.isEmpty()) {
             return ArrayList()
         }
 
@@ -58,10 +84,10 @@ class MediaFetcher(val context: Context) {
             if (curMedia.isEmpty()) {
                 val newMedia = getMediaInFolder(
                     curPath, isPickImage, isPickVideo, filterMedia, getProperDateTaken, getProperLastModified, getProperFileSize,
-                    favoritePaths, getVideoDurations, lastModifieds, dateTakens
+                    favoritePaths, getVideoDurations, lastModifieds, dateTakens, onFavoriteChecked
                 )
 
-                if (curPath == FAVORITES && isRPlus() && !isExternalStorageManager()) {
+                if (curPath == FAVORITES && newMedia.isNotEmpty() && isRPlus() && !isExternalStorageManager()) {
                     val files = android11Files ?: getAndroid11FolderMedia(
                         isPickImage, isPickVideo, favoritePaths, true, getProperDateTaken, dateTakens
                     )
@@ -78,7 +104,65 @@ class MediaFetcher(val context: Context) {
         return curMedia
     }
 
-    fun getFoldersToScan(noMediaFolders: List<String> = context.getNoMediaFoldersSync()): ArrayList<String> {
+    private fun favoriteVisibility(): (File) -> Boolean {
+        val config = context.config
+        val excluded = if (config.temporarilyShowExcluded) hashSetOf() else config.excludedFolders
+        val included = config.includedFolders
+        val showHidden = config.shouldShowHidden
+        val cache = HashMap<String, Boolean>()
+        val visible = HashMap<String, Boolean>()
+        return visibleFile@{ file ->
+            val parent = file.parent ?: return@visibleFile false
+            (showHidden || !file.name.startsWith('.')) && visible.getOrPut(parent) {
+                !config.isFolderProtected(parent) && parent.shouldFolderBeVisible(excluded, included, showHidden, cache) { key, value ->
+                    cache[key] = value
+                }
+            }
+        }
+    }
+
+    private fun visibleFavorites(paths: Set<String>, onChecked: ((Int) -> Unit)?): Iterable<File> {
+        val visible = favoriteVisibility()
+        return favoriteFiles(paths, { shouldStop }, onChecked) { file ->
+            visible(file) && file.isFile && file.canRead()
+        }
+    }
+
+    internal fun indexedFavorites(
+        paths: Set<String>,
+        cancelled: () -> Boolean,
+        onChecked: ((Int) -> Unit)? = null,
+        preview: ((ArrayList<Medium>) -> Unit)? = null,
+        dates: () -> Map<String, Long>
+    ): ArrayList<Medium>? {
+        val result = context.libraryIndex.readFavorites(paths, cancelled, favoriteVisibility()) ?: return null
+        val items = result.items
+        if (cancelled()) return arrayListOf()
+        val checked = paths.size - result.remaining.size
+        onChecked?.invoke(checked)
+        val sorting = context.config.getFolderSorting(FAVORITES)
+        val dateTakens by lazy(dates)
+        val durations = context.config.showThumbnailVideoDuration
+        val filter = context.config.filterMedia
+        result.fill(cancelled, preview?.let { show ->
+            { snapshot ->
+                sortMedia(snapshot, sorting)
+                if (!cancelled()) show(snapshot)
+            }
+        }) { batch, offset ->
+            getMediaInFolder(
+                FAVORITES, false, false, filter, true, true, true, batch, durations,
+                emptyMap(), dateTakens, onFavoriteChecked = { onChecked?.invoke(checked + offset + it) }
+            )
+        }
+        if (!cancelled()) sortMedia(items, sorting)
+        return items
+    }
+
+    fun getFoldersToScan(
+        noMediaFolders: List<String> = context.getNoMediaFoldersSync(),
+        indexedTree: Set<String>? = null
+    ): ArrayList<String> {
         return try {
             val OTGPath = context.config.OTGPath
             val folders = getLatestFileFolders()
@@ -93,8 +177,8 @@ class MediaFetcher(val context: Context) {
             val projection = arrayOf(Images.Media.DATA)
             val selection = getSelectionQuery(filterMedia)
             val selectionArgs = getSelectionArgsQuery(filterMedia).toTypedArray()
-            val cursor = context.contentResolver.query(uri, projection, selection, selectionArgs, null)
-            folders.addAll(parseCursor(cursor!!))
+            val cursor = context.contentResolver.query(uri, projection, selection, selectionArgs, null, cancellation)
+            folders.addAll(parseCursor(requireNotNull(cursor), indexedTree))
 
             val config = context.config
             val shouldShowHidden = config.shouldShowHidden
@@ -129,6 +213,7 @@ class MediaFetcher(val context: Context) {
                 }
             }.toMutableList() as ArrayList<String>
         } catch (e: Exception) {
+            if (indexedTree != null) throw e
             ArrayList()
         }
     }
@@ -146,7 +231,7 @@ class MediaFetcher(val context: Context) {
                     putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
                 }
 
-                cursor = context.contentResolver.query(uri, projection, bundle, null)
+                cursor = context.contentResolver.query(uri, projection, bundle, cancellation)
                 if (cursor?.moveToFirst() == true) {
                     do {
                         val path = cursor.getStringValue(Images.ImageColumns.DATA) ?: continue
@@ -155,7 +240,7 @@ class MediaFetcher(val context: Context) {
                 }
             } else {
                 val sorting = "${BaseColumns._ID} DESC LIMIT 10"
-                cursor = context.contentResolver.query(uri, projection, null, null, sorting)
+                cursor = context.contentResolver.query(uri, projection, null, null, sorting, cancellation)
                 if (cursor?.moveToFirst() == true) {
                     do {
                         val path = cursor.getStringValue(Images.ImageColumns.DATA) ?: continue
@@ -244,7 +329,7 @@ class MediaFetcher(val context: Context) {
         return args
     }
 
-    private fun parseCursor(cursor: Cursor): LinkedHashSet<String> {
+    private fun parseCursor(cursor: Cursor, indexedTree: Set<String>?): LinkedHashSet<String> {
         val foldersToIgnore = arrayListOf("/storage/emulated/legacy")
         val config = context.config
         val includedFolders = config.includedFolders
@@ -256,19 +341,21 @@ class MediaFetcher(val context: Context) {
                 do {
                     val path = cursor.getStringValue(Images.Media.DATA)
                     val parentPath = File(path).parent ?: continue
-                    if (!includedFolders.contains(parentPath) && !foldersToIgnore.contains(parentPath)) {
+                    if (!foldersToIgnore.contains(parentPath)) {
                         foldersToScan.add(parentPath)
                     }
-                } while (cursor.moveToNext())
+                } while (!shouldStop && cursor.moveToNext())
             }
         }
 
-        val visited = HashSet<String>()
-        includedFolders.forEach {
-            addFolder(foldersToScan, it, visited)
+        if (indexedTree == null) {
+            val visited = HashSet<String>()
+            includedFolders.forEach { addFolder(foldersToScan, it, visited) }
+        } else {
+            foldersToScan.addAll(indexedTree)
         }
 
-        return foldersToScan.toMutableSet() as LinkedHashSet<String>
+        return LinkedHashSet(foldersToScan)
     }
 
     private fun addFolder(curFolders: HashSet<String>, folder: String, visited: MutableSet<String>) {
@@ -286,7 +373,7 @@ class MediaFetcher(val context: Context) {
     private fun getMediaInFolder(
         folder: String, isPickImage: Boolean, isPickVideo: Boolean, filterMedia: Int, getProperDateTaken: Boolean,
         getProperLastModified: Boolean, getProperFileSize: Boolean, favoritePaths: Set<String>,
-        getVideoDurations: Boolean, lastModifieds: Map<String, Long>, dateTakens: Map<String, Long>
+        getVideoDurations: Boolean, lastModifieds: Map<String, Long>, dateTakens: Map<String, Long>, onFavoriteChecked: ((Int) -> Unit)?
     ): ArrayList<Medium> {
         val media = ArrayList<Medium>()
         val isRecycleBin = folder == RECYCLE_BIN
@@ -301,10 +388,10 @@ class MediaFetcher(val context: Context) {
         val checkFileExistence = config.fileLoadingPriority == PRIORITY_VALIDITY
         val showHidden = config.shouldShowHidden
         val showPortraits = filterMedia and TYPE_PORTRAITS != 0
-        val fileSizes = if (checkProperFileSize || checkFileExistence) getFolderSizes(folder) else HashMap()
+        val fileSizes = if (isRPlus() && !isExternalStorageManager() && (checkProperFileSize || checkFileExistence)) getFolderSizes(folder) else HashMap()
 
         val files = when (folder) {
-            FAVORITES -> favoritePaths.filter { showHidden || !it.contains("/.") }.map { File(it) }.toMutableList() as ArrayList<File>
+            FAVORITES -> visibleFavorites(favoritePaths, onFavoriteChecked)
             RECYCLE_BIN -> deletedMedia.map { File(it.path) }.toMutableList() as ArrayList<File>
             else -> File(folder).listFiles()?.toMutableList() ?: return media
         }
@@ -452,9 +539,9 @@ class MediaFetcher(val context: Context) {
 
         val uri = Files.getContentUri("external")
 
-        context.queryCursor(uri, projection) { cursor ->
+        queryMedia(uri, projection) { cursor ->
             if (shouldStop) {
-                return@queryCursor
+                return@queryMedia
             }
 
             try {
@@ -462,7 +549,7 @@ class MediaFetcher(val context: Context) {
                 val filename = cursor.getStringValue(Images.Media.DISPLAY_NAME)
                 val path = cursor.getStringValue(Images.Media.DATA)
                 if (getFavoritePathsOnly && !favoritePaths.contains(path)) {
-                    return@queryCursor
+                    return@queryMedia
                 }
 
                 val isPortrait = false
@@ -473,30 +560,30 @@ class MediaFetcher(val context: Context) {
                 val isSvg = if (isImage || isVideo || isGif || isRaw) false else path.isSvg()
 
                 if (!isImage && !isVideo && !isGif && !isRaw && !isSvg) {
-                    return@queryCursor
+                    return@queryMedia
                 }
 
                 if (isVideo && (isPickImage || filterMedia and TYPE_VIDEOS == 0))
-                    return@queryCursor
+                    return@queryMedia
 
                 if (isImage && (isPickVideo || filterMedia and TYPE_IMAGES == 0))
-                    return@queryCursor
+                    return@queryMedia
 
                 if (isGif && filterMedia and TYPE_GIFS == 0)
-                    return@queryCursor
+                    return@queryMedia
 
                 if (isRaw && filterMedia and TYPE_RAWS == 0)
-                    return@queryCursor
+                    return@queryMedia
 
                 if (isSvg && filterMedia and TYPE_SVGS == 0)
-                    return@queryCursor
+                    return@queryMedia
 
                 if (!showHidden && filename.startsWith('.'))
-                    return@queryCursor
+                    return@queryMedia
 
                 val size = cursor.getLongValue(Images.Media.SIZE)
                 if (size <= 0L) {
-                    return@queryCursor
+                    return@queryMedia
                 }
 
                 val type = when {
@@ -619,7 +706,7 @@ class MediaFetcher(val context: Context) {
             val selection = "${Images.Media.DATA} LIKE ? AND ${Images.Media.DATA} NOT LIKE ?"
             val selectionArgs = arrayOf("$folder/%", "$folder/%/%")
 
-            context.queryCursor(uri, projection, selection, selectionArgs) { cursor ->
+            queryMedia(uri, projection, selection, selectionArgs) { cursor ->
                 try {
                     val dateTaken = cursor.getLongValue(Images.Media.DATE_TAKEN)
                     if (dateTaken != 0L) {
@@ -658,7 +745,7 @@ class MediaFetcher(val context: Context) {
         val uri = Files.getContentUri("external")
 
         try {
-            context.queryCursor(uri, projection) { cursor ->
+            queryMedia(uri, projection) { cursor ->
                 try {
                     val dateTaken = cursor.getLongValue(Images.Media.DATE_TAKEN)
                     if (dateTaken != 0L) {
@@ -692,7 +779,7 @@ class MediaFetcher(val context: Context) {
             val selection = "${Images.Media.DATA} LIKE ? AND ${Images.Media.DATA} NOT LIKE ?"
             val selectionArgs = arrayOf("$folder/%", "$folder/%/%")
 
-            context.queryCursor(uri, projection, selection, selectionArgs) { cursor ->
+            queryMedia(uri, projection, selection, selectionArgs) { cursor ->
                 try {
                     val lastModified = cursor.getLongValue(Images.Media.DATE_MODIFIED) * 1000
                     if (lastModified != 0L) {
@@ -717,7 +804,7 @@ class MediaFetcher(val context: Context) {
         val uri = Files.getContentUri("external")
 
         try {
-            context.queryCursor(uri, projection) { cursor ->
+            queryMedia(uri, projection) { cursor ->
                 try {
                     val lastModified = cursor.getLongValue(Images.Media.DATE_MODIFIED) * 1000
                     if (lastModified != 0L) {
@@ -745,7 +832,7 @@ class MediaFetcher(val context: Context) {
             val selection = "${Images.Media.DATA} LIKE ? AND ${Images.Media.DATA} NOT LIKE ?"
             val selectionArgs = arrayOf("$folder/%", "$folder/%/%")
 
-            context.queryCursor(uri, projection, selection, selectionArgs) { cursor ->
+            queryMedia(uri, projection, selection, selectionArgs) { cursor ->
                 try {
                     val size = cursor.getLongValue(Images.Media.SIZE)
                     if (size != 0L) {

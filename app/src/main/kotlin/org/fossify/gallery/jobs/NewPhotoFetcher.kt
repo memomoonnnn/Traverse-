@@ -7,109 +7,68 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.database.Cursor
-import android.net.Uri
 import android.os.Handler
-import android.provider.MediaStore
+import android.os.Looper
 import android.provider.MediaStore.Images
 import android.provider.MediaStore.Video
-import org.fossify.commons.extensions.getParentPath
-import org.fossify.commons.extensions.getStringValue
 import org.fossify.commons.helpers.ensureBackgroundThread
-import org.fossify.gallery.extensions.addPathToDB
-import org.fossify.gallery.extensions.updateDirectoryPath
+import org.fossify.gallery.helpers.MediaFetcher
+import org.fossify.gallery.index.canReadIndex
+import org.fossify.gallery.index.ScanTrigger
+import org.fossify.gallery.index.libraryIndex
 
 // based on https://developer.android.com/reference/android/app/job/JobInfo.Builder.html#addTriggerContentUri(android.app.job.JobInfo.TriggerContentUri)
 class NewPhotoFetcher : JobService() {
     companion object {
         const val PHOTO_VIDEO_CONTENT_JOB = 1
-        private val MEDIA_URI = Uri.parse("content://${MediaStore.AUTHORITY}/")
-        private val PHOTO_PATH_SEGMENTS = Images.Media.EXTERNAL_CONTENT_URI.pathSegments
-        private val VIDEO_PATH_SEGMENTS = Video.Media.EXTERNAL_CONTENT_URI.pathSegments
-    }
+        fun scheduleJob(context: Context) {
+            val componentName = ComponentName(context, NewPhotoFetcher::class.java)
+            val photoUri = Images.Media.EXTERNAL_CONTENT_URI
+            val videoUri = Video.Media.EXTERNAL_CONTENT_URI
+            JobInfo.Builder(PHOTO_VIDEO_CONTENT_JOB, componentName).apply {
+                addTriggerContentUri(TriggerContentUri(photoUri, TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
+                addTriggerContentUri(TriggerContentUri(videoUri, TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
 
-    private val mHandler = Handler()
-    private val mWorker = Runnable {
-        scheduleJob(this@NewPhotoFetcher)
-        jobFinished(mRunningParams, false)
-    }
-
-    private var mRunningParams: JobParameters? = null
-
-    fun scheduleJob(context: Context) {
-        val componentName = ComponentName(context, NewPhotoFetcher::class.java)
-        val photoUri = Images.Media.EXTERNAL_CONTENT_URI
-        val videoUri = Video.Media.EXTERNAL_CONTENT_URI
-        JobInfo.Builder(PHOTO_VIDEO_CONTENT_JOB, componentName).apply {
-            addTriggerContentUri(TriggerContentUri(photoUri, TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
-            addTriggerContentUri(TriggerContentUri(videoUri, TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
-            addTriggerContentUri(TriggerContentUri(MEDIA_URI, 0))
-
-            try {
-                context.getSystemService(JobScheduler::class.java)?.schedule(build())
-            } catch (ignored: Exception) {
+                try {
+                    context.getSystemService(JobScheduler::class.java)?.schedule(build())
+                } catch (ignored: Exception) {
+                }
             }
+        }
+
+        fun isScheduled(context: Context): Boolean {
+            val jobScheduler = context.getSystemService(JobScheduler::class.java)
+            val jobs = jobScheduler.allPendingJobs
+            return jobs.any { it.id == PHOTO_VIDEO_CONTENT_JOB }
         }
     }
 
-    fun isScheduled(context: Context): Boolean {
-        val jobScheduler = context.getSystemService(JobScheduler::class.java)
-        val jobs = jobScheduler.allPendingJobs
-        return jobs.any { it.id == PHOTO_VIDEO_CONTENT_JOB }
-    }
+    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var running: MediaFetcher? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        mRunningParams = params
+        val app = applicationContext
+        val fetcher = MediaFetcher(app)
+        running = fetcher
         ensureBackgroundThread {
-            val affectedFolderPaths = HashSet<String>()
-            if (params.triggeredContentAuthorities != null && params.triggeredContentUris != null) {
-                val ids = arrayListOf<String>()
-                for (uri in params.triggeredContentUris!!) {
-                    val path = uri.pathSegments
-                    if (path != null && (path.size == PHOTO_PATH_SEGMENTS.size + 1 || path.size == VIDEO_PATH_SEGMENTS.size + 1)) {
-                        ids.add(path[path.lastIndex])
+            try {
+                if (app.canReadIndex()) app.libraryIndex.sync(fetcher, ScanTrigger.JOB)
+            } finally {
+                handler.post {
+                    if (running === fetcher) {
+                        running = null
+                        jobFinished(params, false)
+                        scheduleJob(app)
                     }
                 }
-
-                if (ids.isNotEmpty()) {
-                    val selection = StringBuilder()
-                    for (id in ids) {
-                        if (selection.isNotEmpty()) {
-                            selection.append(" OR ")
-                        }
-                        selection.append("${Images.ImageColumns._ID} = '$id'")
-                    }
-
-                    var cursor: Cursor? = null
-                    try {
-                        val projection = arrayOf(Images.ImageColumns.DATA)
-                        val uris = arrayListOf(Images.Media.EXTERNAL_CONTENT_URI, Video.Media.EXTERNAL_CONTENT_URI)
-                        uris.forEach {
-                            cursor = contentResolver.query(it, projection, selection.toString(), null, null)
-                            while (cursor!!.moveToNext()) {
-                                val path = cursor!!.getStringValue(Images.ImageColumns.DATA)
-                                affectedFolderPaths.add(path.getParentPath())
-                                addPathToDB(path)
-                            }
-                        }
-                    } catch (ignored: Exception) {
-                    } finally {
-                        cursor?.close()
-                    }
-                }
-            }
-
-            affectedFolderPaths.forEach {
-                updateDirectoryPath(it)
             }
         }
-
-        mHandler.post(mWorker)
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        mHandler.removeCallbacks(mWorker)
-        return false
+        running?.shouldStop = true
+        running = null
+        return true
     }
 }

@@ -4,6 +4,11 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.format.Formatter
+import java.text.DateFormat
+import java.util.Date
 import android.text.TextUtils
 import android.widget.Toast
 import com.google.gson.Gson
@@ -13,6 +18,8 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
 import org.fossify.commons.models.RadioItem
 import org.fossify.gallery.R
+import org.fossify.gallery.databases.GalleryDatabase
+import org.fossify.gallery.index.*
 import org.fossify.gallery.databinding.ActivitySettingsBinding
 import org.fossify.gallery.dialogs.*
 import org.fossify.gallery.extensions.*
@@ -29,6 +36,7 @@ class SettingsActivity : SimpleActivity() {
         private const val PICK_IMPORT_SOURCE_INTENT = 1
         private const val SELECT_EXPORT_FAVORITES_FILE_INTENT = 2
         private const val SELECT_IMPORT_FAVORITES_FILE_INTENT = 3
+        private const val EXPORT_DIAGNOSTICS = 4
     }
 
     private var mRecycleBinContentSize = 0L
@@ -49,6 +57,117 @@ class SettingsActivity : SimpleActivity() {
         super.onResume()
         setupTopAppBar(binding.settingsAppbar, NavigationIcon.Arrow)
         setupSettingItems()
+        binding.settingsExportDiagnosticsHolder.setOnClickListener {
+            val create = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TITLE, "Traverse-log-${System.currentTimeMillis()}.txt")
+            }
+            try {
+                startActivityForResult(create, EXPORT_DIAGNOSTICS)
+            } catch (e: ActivityNotFoundException) {
+                toast(org.fossify.commons.R.string.system_service_disabled)
+            }
+        }
+        binding.settingsIndexRefreshHolder.setOnClickListener { runIndexAction(initialize = false) }
+        binding.settingsIndexInitializeHolder.setOnClickListener {
+            ConfirmationDialog(
+                activity = this,
+                message = getString(R.string.index_initialize_confirm),
+                positive = R.string.index_initialize,
+                negative = org.fossify.commons.R.string.cancel
+            ) { runIndexAction(initialize = true) }
+        }
+        showIndex = true
+        refreshIndexInfo()
+    }
+
+    private val indexHandler = Handler(Looper.getMainLooper())
+    private var showIndex = false
+    private var indexRequest = 0
+
+    override fun onPause() {
+        showIndex = false
+        indexRequest++
+        indexHandler.removeCallbacksAndMessages(null)
+        super.onPause()
+    }
+
+    private fun runIndexAction(initialize: Boolean) {
+        val app = applicationContext
+        indexRequest++
+        Diagnostics.event("settings maintenance reset=$initialize")
+        setIndexActions(verify = false, initialize = !initialize)
+        binding.settingsIndexStatus.setText(if (initialize) R.string.index_initializing else R.string.index_running)
+        indexHandler.postDelayed({ if (showIndex) refreshIndexInfo() }, 500)
+        ensureBackgroundThread {
+            val success = try {
+                if (initialize) app.libraryIndex.initialize() else app.libraryIndex.sync(MediaFetcher(app), ScanTrigger.VERIFY)
+            } catch (e: Exception) {
+                Diagnostics.event("maintenance failed", e)
+                false
+            }
+            indexHandler.post {
+                if (initialize && !success) app.toast(R.string.index_init_error, Toast.LENGTH_LONG)
+                if (initialize && success && !app.canReadIndex()) app.toast(R.string.index_reset_limited)
+                if (showIndex) refreshIndexInfo()
+            }
+        }
+    }
+
+    private fun setIndexActions(verify: Boolean, initialize: Boolean) {
+        binding.settingsIndexRefreshHolder.isEnabled = verify
+        binding.settingsIndexRefreshHolder.alpha = if (verify) 1f else 0.5f
+        binding.settingsIndexInitializeHolder.isEnabled = initialize
+        binding.settingsIndexInitializeHolder.alpha = if (initialize) 1f else 0.5f
+    }
+
+    private fun refreshIndexInfo() {
+        val current = ++indexRequest
+        val app = applicationContext
+        val index = app.libraryIndex
+        if (index.resetting) {
+            setIndexActions(verify = false, initialize = false)
+            binding.settingsIndexStatus.setText(R.string.index_initializing)
+            binding.settingsIndexInfo.text = if (index.resetRecorded) getString(R.string.index_restart_hint) else ""
+            scheduleIndexRefresh(current)
+            return
+        }
+        ensureBackgroundThread {
+            val info = runCatching { index.info() }.getOrNull()
+            val progress = index.progress
+            val allowed = app.canReadIndex()
+            indexHandler.post {
+                if (!showIndex || current != indexRequest) return@post
+                binding.settingsIndexStatus.text = when {
+                    !allowed -> getString(R.string.index_limited)
+                    progress != null -> when (progress.phase) {
+                        ScanPhase.PREPARING -> getString(R.string.index_preparing)
+                        ScanPhase.DISCOVERY -> getString(R.string.index_discovery, progress.done)
+                        ScanPhase.PROVIDER -> getString(R.string.index_provider)
+                        ScanPhase.FAVORITES -> getString(R.string.index_favorites, progress.done, progress.total)
+                        ScanPhase.BUILDING -> getString(R.string.index_progress, progress.done, progress.total)
+                        ScanPhase.UPDATING -> getString(R.string.index_updating, progress.done, progress.total)
+                        ScanPhase.VERIFYING -> getString(R.string.index_verifying, progress.done, progress.total)
+                    }
+                    info?.state == "ready" -> getString(R.string.index_ready)
+                    info?.state == "paused" -> getString(R.string.index_paused)
+                    info?.state == "empty" -> getString(R.string.index_empty)
+                    else -> getString(R.string.index_failed)
+                }
+                binding.settingsIndexInfo.text = if (info == null) "" else {
+                    val date = if (info.completed == 0L) getString(R.string.index_never)
+                        else DateFormat.getDateTimeInstance().format(Date(info.completed))
+                    getString(R.string.index_details, info.folders, info.files, Formatter.formatFileSize(app, info.bytes), date)
+                }
+                setIndexActions(verify = progress == null && allowed && !index.resetting, initialize = !index.resetting)
+                if (progress != null || info?.state == "running" || index.resetting) scheduleIndexRefresh(current)
+            }
+        }
+    }
+
+    private fun scheduleIndexRefresh(current: Int) {
+        indexHandler.postDelayed({ if (showIndex && current == indexRequest) refreshIndexInfo() }, 1000)
     }
 
     private fun setupSettingItems() {
@@ -124,6 +243,7 @@ class SettingsActivity : SimpleActivity() {
             binding.settingsFileOperationsLabel,
             binding.settingsBottomActionsLabel,
             binding.settingsRecycleBinLabel,
+            binding.settingsIndexLabel,
             binding.settingsMigratingLabel
         ).forEach {
             it.setTextColor(getProperPrimaryColor())
@@ -132,6 +252,26 @@ class SettingsActivity : SimpleActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         super.onActivityResult(requestCode, resultCode, resultData)
+        if (requestCode == EXPORT_DIAGNOSTICS) {
+            if (resultCode != Activity.RESULT_OK) return
+            val uri = resultData?.data ?: return
+            val app = applicationContext
+            ensureBackgroundThread {
+                try {
+                    val index = app.libraryIndex
+                    val progress = index.progress
+                    Diagnostics.event("export sdk=${android.os.Build.VERSION.SDK_INT} reset=${index.resetting} " +
+                        "progress=$progress sort=${app.config.directorySorting} grouped=${app.config.groupDirectSubfolders}")
+                    val text = Diagnostics.snapshot()
+                    checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(text) }
+                    app.toast(org.fossify.commons.R.string.exporting_successful)
+                } catch (e: Exception) {
+                    Diagnostics.event("export failed", e)
+                    app.toast(R.string.index_log_error)
+                }
+            }
+            return
+        }
         if (requestCode == PICK_IMPORT_SOURCE_INTENT && resultCode == Activity.RESULT_OK && resultData != null && resultData.data != null) {
             val inputStream = contentResolver.openInputStream(resultData.data!!)
             parseFile(inputStream)
@@ -829,17 +969,13 @@ class SettingsActivity : SimpleActivity() {
         }
 
         ensureBackgroundThread {
-            val favoritePaths = favoritesDB.getValidFavoritePaths()
-            if (favoritePaths.isNotEmpty()) {
-                outputStream.bufferedWriter().use { out ->
-                    favoritePaths.forEach { path ->
-                        out.writeLn(path)
-                    }
+            try {
+                val paths = outputStream.use { out ->
+                    favoritesDB.getAllFavoritePaths().also { writeFavoriteText(out, it) }
                 }
-
-                toast(org.fossify.commons.R.string.exporting_successful)
-            } else {
-                toast(org.fossify.commons.R.string.no_items_found)
+                toast(if (paths.isEmpty()) org.fossify.commons.R.string.no_items_found else org.fossify.commons.R.string.exporting_successful)
+            } catch (e: Exception) {
+                showErrorToast(e)
             }
         }
     }
@@ -878,23 +1014,23 @@ class SettingsActivity : SimpleActivity() {
         }
 
         ensureBackgroundThread {
-            var importedItems = 0
-            inputStream.bufferedReader().use {
-                while (true) {
-                    try {
-                        val line = it.readLine() ?: break
-                        if (getDoesFilePathExist(line)) {
-                            val favorite = getFavoriteFromPath(line)
-                            favoritesDB.insert(favorite)
-                            importedItems++
-                        }
-                    } catch (e: Exception) {
-                        showErrorToast(e)
+            try {
+                Diagnostics.event("favorites import started")
+                val parsed = readFavoriteText(inputStream)
+                val available = parsed.paths.filterTo(hashSetOf()) { File(it).run { isFile && canRead() } }
+                val result = GalleryDatabase.getInstance(applicationContext).runInTransaction(java.util.concurrent.Callable {
+                    parsed.merge(available) { batch ->
+                        val ids = favoritesDB.importPaths(batch.map { getFavoriteFromPath(it) })
+                        mediaDB.markImported(batch)
+                        ids
                     }
-                }
+                })
+                Diagnostics.event("favorites import added=${result.available} pending=${result.pending} skipped=${result.skipped}")
+                toast(getString(R.string.favorite_import_result, result.available, result.pending, result.skipped), Toast.LENGTH_LONG)
+            } catch (e: Exception) {
+                Diagnostics.event("favorites import failed", e)
+                showErrorToast(e)
             }
-
-            toast(if (importedItems > 0) org.fossify.commons.R.string.importing_successful else org.fossify.commons.R.string.no_entries_for_importing)
         }
     }
 

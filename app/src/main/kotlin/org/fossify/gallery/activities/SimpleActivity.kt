@@ -2,6 +2,8 @@ package org.fossify.gallery.activities
 
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore.Images
 import android.provider.MediaStore.Video
 import android.view.WindowManager
@@ -13,25 +15,23 @@ import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isPiePlus
 import org.fossify.gallery.R
 import org.fossify.gallery.dialogs.StoragePermissionRequiredDialog
-import org.fossify.gallery.extensions.addPathToDB
 import org.fossify.gallery.extensions.config
-import org.fossify.gallery.extensions.updateDirectoryPath
 import org.fossify.gallery.helpers.getPermissionsToRequest
 
 open class SimpleActivity : BaseSimpleActivity() {
 
     private var dialog: AlertDialog? = null
 
-    private val observer = object : ContentObserver(null) {
+    private val changeHandler = Handler(Looper.getMainLooper())
+    private var listening = false
+    private val refresh = Runnable { if (listening && !isDestroyed && !isFinishing) onMediaChanged() }
+    protected open fun onMediaChanged() {}
+
+    private val observer = object : ContentObserver(changeHandler) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
-            super.onChange(selfChange, uri)
-            if (uri != null) {
-                val path = getRealPathFromURI(uri)
-                if (path != null) {
-                    updateDirectoryPath(path.getParentPath())
-                    addPathToDB(path)
-                }
-            }
+            if (!listening || selfChange) return
+            changeHandler.removeCallbacks(refresh)
+            changeHandler.postDelayed(refresh, 1200L)
         }
     }
 
@@ -76,6 +76,8 @@ open class SimpleActivity : BaseSimpleActivity() {
     }
 
     protected fun registerFileUpdateListener() {
+        if (listening) return
+        listening = true
         try {
             contentResolver.registerContentObserver(Images.Media.EXTERNAL_CONTENT_URI, true, observer)
             contentResolver.registerContentObserver(Video.Media.EXTERNAL_CONTENT_URI, true, observer)
@@ -84,6 +86,8 @@ open class SimpleActivity : BaseSimpleActivity() {
     }
 
     protected fun unregisterFileUpdateListener() {
+        listening = false
+        changeHandler.removeCallbacksAndMessages(null)
         try {
             contentResolver.unregisterContentObserver(observer)
         } catch (ignored: Exception) {

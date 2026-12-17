@@ -1,0 +1,33 @@
+<resources>
+    <string name="index_title">媒体索引</string>
+    <string name="index_loading">正在读取索引…</string>
+    <string name="index_verify">完整校验媒体索引</string>
+    <string name="index_running">正在准备校验…</string>
+    <string name="index_ready">扫描完成</string>
+    <string name="index_empty">尚未建立索引</string>
+    <string name="index_paused">扫描已中断</string>
+    <string name="index_failed">索引不可用或扫描失败</string>
+    <string name="index_limited">访问权限受限，索引已停用</string>
+    <string name="index_progress">建立索引 · %1$d/%2$d 个目录</string>
+    <string name="index_updating">更新索引 · %1$d/%2$d 个目录</string>
+    <string name="index_verifying">完整校验 · %1$d/%2$d 个目录</string>
+    <string name="index_never">暂无</string>
+    <string name="index_details">%1$d 个目录，%2$d 个媒体文件\n数据库占用（含日志）%3$s\n上次成功扫描　%4$s</string>
+    <string name="favorite_import_result">已新增 %1$d 条，另存暂不可访问的路径 %2$d 条，跳过重复或无效项 %3$d 条</string>
+    <string name="index_initialize">初始化索引数据库</string>
+    <string name="index_initialize_summary">扫描停滞时可重建索引。保留媒体文件、收藏、设置和回收站。</string>
+    <string name="index_initialize_confirm">确定停止当前扫描并删除媒体索引数据库？有访问权限时将自动重新扫描，媒体文件、收藏、设置和回收站都会保留。</string>
+    <string name="index_initializing">正在停止扫描并初始化索引…</string>
+    <string name="index_restart_hint">已记录初始化请求。若长时间无响应，请在系统设置中强行停止本应用后重新打开。</string>
+    <string name="index_init_error">索引重建未完成，请检查存储空间和访问权限。</string>
+    <string name="index_discovery">查找媒体 · 已遍历 %1$d 个目录</string>
+    <string name="index_provider">正在读取系统媒体库…</string>
+    <string name="index_preparing">正在准备扫描…</string>
+    <string name="index_favorites">核对收藏 · %1$d/%2$d 项</string>
+    <string name="index_reset_limited">索引已清空，授予访问权限后将重新扫描。</string>
+    <string name="index_export_log">导出诊断日志</string>
+    <string name="index_export_log_summary">导出最近的扫描、排序与刷新记录，不包含媒体文件名和路径。</string>
+    <string name="index_log_error">诊断日志导出失败</string>
+    <string name="index_already_running">正在刷新，请稍候</string>
+    <string name="index_refreshed">刷新完成，当前显示 %1$d 个文件夹</string>
+</resources>

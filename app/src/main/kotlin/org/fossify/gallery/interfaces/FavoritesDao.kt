@@ -14,8 +14,11 @@ interface FavoritesDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insertAll(favorites: List<Favorite>)
 
-    @Query("SELECT favorites.full_path FROM favorites INNER JOIN media ON favorites.full_path = media.full_path WHERE media.deleted_ts = 0")
-    fun getValidFavoritePaths(): List<String>
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun importPaths(favorites: List<Favorite>): List<Long>
+
+    @Query("SELECT full_path FROM favorites ORDER BY full_path")
+    fun getAllFavoritePaths(): List<String>
 
     @Query("SELECT id FROM favorites WHERE full_path = :path COLLATE NOCASE")
     fun isFavorite(path: String): Boolean

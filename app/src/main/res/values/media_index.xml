@@ -1,0 +1,33 @@
+<resources>
+    <string name="index_title">Media index</string>
+    <string name="index_loading">Checking index…</string>
+    <string name="index_verify">Run a full scan</string>
+    <string name="index_running">Preparing full check…</string>
+    <string name="index_ready">Scan complete</string>
+    <string name="index_empty">Not yet indexed</string>
+    <string name="index_paused">Scan interrupted</string>
+    <string name="index_failed">Index unavailable or scan failed</string>
+    <string name="index_limited">Limited access · Index disabled</string>
+    <string name="index_progress">Building index · %1$d of %2$d folders</string>
+    <string name="index_updating">Updating index · %1$d of %2$d folders</string>
+    <string name="index_verifying">Full check · %1$d of %2$d folders</string>
+    <string name="index_never">Never</string>
+    <string name="index_details">%1$d folders · %2$d media files\nDatabase size including logs: %3$s\nLast successful scan: %4$s</string>
+    <string name="favorite_import_result">%1$d added · %2$d saved but unavailable · %3$d duplicate or invalid</string>
+    <string name="index_initialize">Reinitialize index database</string>
+    <string name="index_initialize_summary">Rebuild the media index if scanning stalls. Keeps files, favorites, settings and the recycle bin.</string>
+    <string name="index_initialize_confirm">Stop the current scan and delete the media index database? A full scan will start when storage access is available. Your files, favorites, settings and recycle bin will be kept.</string>
+    <string name="index_initializing">Stopping scan and resetting index…</string>
+    <string name="index_restart_hint">Reset requested. If scanning remains blocked, force stop this app in system settings and reopen it.</string>
+    <string name="index_init_error">Could not finish rebuilding the index. Check storage space and permissions.</string>
+    <string name="index_discovery">Finding media · %1$d folders visited</string>
+    <string name="index_provider">Reading Android media library…</string>
+    <string name="index_preparing">Preparing to scan…</string>
+    <string name="index_favorites">Checking favorites · %1$d of %2$d</string>
+    <string name="index_reset_limited">Index cleared. Grant storage access to rebuild.</string>
+    <string name="index_export_log">Export diagnostic log</string>
+    <string name="index_export_log_summary">Save recent scan, sorting and refresh events to a text file. File names and paths are omitted.</string>
+    <string name="index_log_error">Could not export diagnostic log.</string>
+    <string name="index_already_running">A refresh is already in progress.</string>
+    <string name="index_refreshed">Refresh complete · %1$d folders shown</string>
+</resources>

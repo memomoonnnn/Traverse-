@@ -3,6 +3,7 @@ package org.fossify.gallery.activities
 import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.AsyncTask
 import android.os.Bundle
 import android.os.Handler
 import android.view.ViewGroup
@@ -24,8 +25,6 @@ import org.fossify.commons.extensions.beVisibleIf
 import org.fossify.commons.extensions.deleteFiles
 import org.fossify.commons.extensions.getFilenameFromPath
 import org.fossify.commons.extensions.getIsPathDirectory
-import org.fossify.commons.extensions.getLatestMediaByDateId
-import org.fossify.commons.extensions.getLatestMediaId
 import org.fossify.commons.extensions.getProperPrimaryColor
 import org.fossify.commons.extensions.getProperTextColor
 import org.fossify.commons.extensions.getTimeFormat
@@ -56,7 +55,8 @@ import org.fossify.commons.views.MyRecyclerView
 import org.fossify.gallery.R
 import org.fossify.gallery.adapters.MediaAdapter
 import org.fossify.gallery.asynctasks.GetMediaAsynctask
-import org.fossify.gallery.databases.GalleryDatabase
+import org.fossify.gallery.index.libraryIndex
+import org.fossify.gallery.index.Diagnostics
 import org.fossify.gallery.databinding.ActivityMediaBinding
 import org.fossify.gallery.dialogs.ChangeGroupingDialog
 import org.fossify.gallery.dialogs.ChangeSortingDialog
@@ -115,7 +115,6 @@ import java.io.IOException
 class MediaActivity : SimpleActivity(), MediaOperationsListener {
     override var isSearchBarEnabled = true
     
-    private val LAST_MEDIA_CHECK_PERIOD = 3000L
 
     private var mPath = ""
     private var mIsGetImageIntent = false
@@ -128,9 +127,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mShowLoadingIndicator = true
     private var mWasFullscreenViewOpen = false
     private var mLastSearchedText = ""
-    private var mLatestMediaId = 0L
-    private var mLatestMediaDateId = 0L
-    private var mLastMediaHandler = Handler()
+    @Volatile private var mediaRequest = 0L
+    private var pendingNotification = false
+    private var pendingPull = false
     private var mTempShowHiddenHandler = Handler()
     private var mCurrAsyncTask: GetMediaAsynctask? = null
     private var mZoomListener: MyRecyclerView.MyZoomListener? = null
@@ -162,7 +161,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mAllowPickingMultiple = getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         }
 
-        binding.mediaRefreshLayout.setOnRefreshListener { getMedia() }
+        binding.mediaRefreshLayout.setOnRefreshListener {
+            if (!mShowAll) libraryIndex.changed(mPath)
+            getMedia(manual = true)
+        }
         try {
             mPath = intent.getStringExtra(DIRECTORY) ?: ""
         } catch (e: Exception) {
@@ -178,10 +180,6 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             padTopSystem = listOf(binding.mediaMenu),
             padBottomImeAndSystem = listOf(binding.mediaGrid)
         )
-
-        if (mShowAll) {
-            registerFileUpdateListener()
-        }
 
         binding.mediaEmptyTextPlaceholder2.setOnClickListener {
             showFilterMediaDialog()
@@ -267,14 +265,15 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onPause() {
         super.onPause()
+        if (mPath == FAVORITES && mIsGettingMedia) Diagnostics.event("favorites paused request=$mediaRequest")
         mIsGettingMedia = false
         binding.mediaRefreshLayout.isRefreshing = false
         storeStateVariables()
-        mLastMediaHandler.removeCallbacksAndMessages(null)
-
-        if (!mMedia.isEmpty()) {
-            mCurrAsyncTask?.stopFetching()
-        }
+        unregisterFileUpdateListener()
+        mediaRequest++
+        pendingNotification = false
+        pendingPull = false
+        mCurrAsyncTask?.stopFetching()
     }
 
     override fun onStop() {
@@ -297,8 +296,6 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             config.temporarilyShowHidden = false
             config.tempSkipDeleteConfirmation = false
             config.tempSkipRecycleBin = false
-            unregisterFileUpdateListener()
-            GalleryDatabase.destroyInstance()
         }
 
         mTempShowHiddenHandler.removeCallbacksAndMessages(null)
@@ -426,7 +423,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mStoredMarkFavoriteItems = markFavoriteItems
             mStoredThumbnailSpacing = thumbnailSpacing
             mStoredRoundedCorners = fileRoundedCorners
-            mShowAll = showAll && mPath != RECYCLE_BIN
+            mShowAll = showAll && mPath != RECYCLE_BIN && mPath != FAVORITES
         }
     }
 
@@ -541,27 +538,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         binding.mediaFastscroller.setScrollVertically(!scrollHorizontally)
     }
 
-    private fun checkLastMediaChanged() {
-        if (isDestroyed || config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0) {
-            return
-        }
-
-        mLastMediaHandler.removeCallbacksAndMessages(null)
-        mLastMediaHandler.postDelayed({
-            ensureBackgroundThread {
-                val mediaId = getLatestMediaId()
-                val mediaDateId = getLatestMediaByDateId()
-                if (mLatestMediaId != mediaId || mLatestMediaDateId != mediaDateId) {
-                    mLatestMediaId = mediaId
-                    mLatestMediaDateId = mediaDateId
-                    runOnUiThread {
-                        getMedia()
-                    }
-                } else {
-                    checkLastMediaChanged()
-                }
-            }
-        }, LAST_MEDIA_CHECK_PERIOD)
+    override fun onMediaChanged() {
+        if (config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0) return
+        if (!mShowAll) libraryIndex.changed(mPath)
+        getMedia(fromNotification = true)
     }
 
     private fun showSortingDialog() {
@@ -651,58 +631,109 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun getMedia() {
-        if (mIsGettingMedia) {
+    private fun getMedia(fromNotification: Boolean = false, manual: Boolean = false) {
+        registerFileUpdateListener()
+        if (mIsGettingMedia && mLoadedInitialPhotos) {
+            if (fromNotification) pendingNotification = true
+            if (manual) {
+                pendingPull = true
+                binding.mediaRefreshLayout.isRefreshing = false
+                toast(R.string.index_already_running)
+            }
             return
         }
+        val request = ++mediaRequest
+        Diagnostics.event("media request=$request all=$mShowAll favorites=${mPath == FAVORITES} pull=$manual notified=$fromNotification")
 
         mIsGettingMedia = true
-        if (mLoadedInitialPhotos) {
-            startAsyncTask()
+        if (mLoadedInitialPhotos || mPath == FAVORITES) {
+            startAsyncTask(request, fromNotification, manual)
         } else {
             getCachedMedia(
                 mPath,
                 mIsGetVideoIntent && !mIsGetImageIntent,
                 mIsGetImageIntent && !mIsGetVideoIntent
             ) {
+                if (request != mediaRequest) return@getCachedMedia
                 if (it.isEmpty()) {
                     runOnUiThread {
-                        binding.mediaRefreshLayout.isRefreshing = true
+                        if (request == mediaRequest) binding.mediaRefreshLayout.isRefreshing = true
                     }
                 } else {
-                    gotMedia(it, true)
+                    gotMedia(it, true, request = request)
                 }
-                startAsyncTask()
+                runOnUiThread { if (request == mediaRequest) startAsyncTask(request, fromNotification, manual) }
             }
         }
 
         mLoadedInitialPhotos = true
     }
 
-    private fun startAsyncTask() {
+    private fun startAsyncTask(request: Long, fromNotification: Boolean, manual: Boolean) {
         mCurrAsyncTask?.stopFetching()
         mCurrAsyncTask = GetMediaAsynctask(
             context = applicationContext,
             mPath = mPath,
             isPickImage = mIsGetImageIntent && !mIsGetVideoIntent,
             isPickVideo = mIsGetVideoIntent && !mIsGetImageIntent,
-            showAll = mShowAll
+            showAll = mShowAll,
+            refreshIndex = true,
+            fromNotification = fromNotification,
+            manual = manual
         ) {
+            if (mediaRequest != request) return@GetMediaAsynctask
+            if (mCurrAsyncTask?.failed == true) {
+                mIsGettingMedia = false
+                pendingPull = false
+                pendingNotification = false
+                binding.mediaRefreshLayout.isRefreshing = false
+                binding.loadingIndicator.hide()
+                toast(R.string.index_failed)
+                return@GetMediaAsynctask
+            }
+            val indexed = mCurrAsyncTask?.fromIndex == true
             ensureBackgroundThread {
-                val oldMedia = mMedia.clone() as ArrayList<ThumbnailItem>
+                val oldMedia = if (indexed) emptyList() else mMedia.toList()
                 val newMedia = it
                 try {
-                    gotMedia(newMedia, false)
+                    if (request != mediaRequest) return@ensureBackgroundThread
+                    gotMedia(newMedia, false, indexed, request)
 
-                    if (mPath != FAVORITES && mPath != RECYCLE_BIN && oldMedia.isNotEmpty()) {
+                    if (!indexed && mPath != FAVORITES && mPath != RECYCLE_BIN && oldMedia.isNotEmpty()) {
                         pruneMissingMedia(oldMedia.asSequence().filterIsInstance<Medium>().map { it.path }, newMedia)
                     }
                 } catch (e: Exception) {
+                    Diagnostics.event("media refresh failed", e)
+                } finally {
+                    runOnUiThread {
+                        if (request == mediaRequest && !isDestroyed) {
+                            mIsGettingMedia = false
+                            binding.mediaRefreshLayout.isRefreshing = false
+                            Diagnostics.event("media done request=$request items=${newMedia.size} indexed=$indexed")
+                            if (pendingPull || pendingNotification) {
+                                val pull = pendingPull
+                                pendingPull = false
+                                pendingNotification = false
+                                if (pull) getMedia(manual = true) else onMediaChanged()
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        mCurrAsyncTask!!.execute()
+        val task = checkNotNull(mCurrAsyncTask)
+        if (mPath == FAVORITES) {
+            if (getMediaAdapter() == null) {
+                task.onFavoritePreview = { items ->
+                    if (request == mediaRequest) gotMedia(items, isFromCache = true, indexed = true, request = request)
+                }
+            }
+            // A previous folder's provider query may still occupy AsyncTask's serial queue.
+            task.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR)
+        } else {
+            task.execute()
+        }
     }
 
     private fun isDirEmpty(): Boolean {
@@ -991,12 +1022,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         )
     }
 
-    private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean) {
-        mIsGettingMedia = false
-        checkLastMediaChanged()
-        mMedia = media
-
+    private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean, indexed: Boolean = false, request: Long) {
         runOnUiThread {
+            if (request != mediaRequest || isDestroyed) return@runOnUiThread
+            mMedia = media
             binding.loadingIndicator.hide()
             binding.mediaRefreshLayout.isRefreshing = false
             binding.mediaEmptyTextPlaceholder.beVisibleIf(media.isEmpty() && !isFromCache)
@@ -1007,11 +1036,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             }
             binding.mediaFastscroller.beVisibleIf(binding.mediaEmptyTextPlaceholder.isGone())
             setupAdapter()
+            if (mPath == FAVORITES) Diagnostics.event("favorites display request=$request preview=$isFromCache items=${media.size}")
         }
 
-        mLatestMediaId = getLatestMediaId()
-        mLatestMediaDateId = getLatestMediaByDateId()
-        if (!isFromCache) {
+        if (!isFromCache && !indexed) {
             val mediaToInsert = media.mapNotNull { item ->
                 (item as? Medium)?.takeIf { it.deletedTS == 0L }
             }

@@ -2,7 +2,6 @@ package org.fossify.gallery.activities
 
 import android.content.ClipData
 import android.content.Intent
-import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -10,7 +9,6 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.MediaStore.Images
 import android.provider.MediaStore.Video
-import android.util.Log
 import android.view.ViewGroup
 import android.widget.RelativeLayout
 import android.widget.Toast
@@ -29,8 +27,6 @@ import org.fossify.commons.extensions.getDoesFilePathExist
 import org.fossify.commons.extensions.getFileCount
 import org.fossify.commons.extensions.getFilePublicUri
 import org.fossify.commons.extensions.getFilenameFromPath
-import org.fossify.commons.extensions.getLatestMediaByDateId
-import org.fossify.commons.extensions.getLatestMediaId
 import org.fossify.commons.extensions.getMimeType
 import org.fossify.commons.extensions.getProperBackgroundColor
 import org.fossify.commons.extensions.getProperPrimaryColor
@@ -63,10 +59,8 @@ import org.fossify.commons.extensions.underlineText
 import org.fossify.commons.extensions.viewBinding
 import org.fossify.commons.helpers.DAY_SECONDS
 import org.fossify.commons.helpers.FAVORITES
-import org.fossify.commons.helpers.PERMISSION_READ_STORAGE
 import org.fossify.commons.helpers.SORT_BY_DATE_MODIFIED
 import org.fossify.commons.helpers.SORT_BY_DATE_TAKEN
-import org.fossify.commons.helpers.SORT_BY_SIZE
 import org.fossify.commons.helpers.SORT_USE_NUMERIC_VALUE
 import org.fossify.commons.helpers.VIEW_TYPE_GRID
 import org.fossify.commons.helpers.VIEW_TYPE_LIST
@@ -80,7 +74,10 @@ import org.fossify.commons.views.MyRecyclerView
 import org.fossify.gallery.BuildConfig
 import org.fossify.gallery.R
 import org.fossify.gallery.adapters.DirectoryAdapter
-import org.fossify.gallery.databases.GalleryDatabase
+import org.fossify.gallery.index.libraryIndex
+import org.fossify.gallery.index.indexScope
+import org.fossify.gallery.index.Diagnostics
+import org.fossify.gallery.index.ScanTrigger
 import org.fossify.gallery.databinding.ActivityMainBinding
 import org.fossify.gallery.dialogs.ChangeSortingDialog
 import org.fossify.gallery.dialogs.ChangeViewTypeDialog
@@ -88,13 +85,10 @@ import org.fossify.gallery.dialogs.FilterMediaDialog
 import org.fossify.gallery.dialogs.GrantAllFilesDialog
 import org.fossify.gallery.extensions.addTempFolderIfNeeded
 import org.fossify.gallery.extensions.config
-import org.fossify.gallery.extensions.createDirectoryFromMedia
 import org.fossify.gallery.extensions.directoryDB
-import org.fossify.gallery.extensions.getCachedDirectories
+import org.fossify.gallery.extensions.cachedDirectoriesSync
 import org.fossify.gallery.extensions.getDirsToShow
 import org.fossify.gallery.extensions.getDistinctPath
-import org.fossify.gallery.extensions.getFavoritePaths
-import org.fossify.gallery.extensions.getNoMediaFoldersSync
 import org.fossify.gallery.extensions.getSortedDirectories
 import org.fossify.gallery.extensions.handleExcludedFolderPasswordProtection
 import org.fossify.gallery.extensions.handleMediaManagementPrompt
@@ -104,9 +98,7 @@ import org.fossify.gallery.extensions.launchCamera
 import org.fossify.gallery.extensions.launchSettings
 import org.fossify.gallery.extensions.mediaDB
 import org.fossify.gallery.extensions.movePathsInRecycleBin
-import org.fossify.gallery.extensions.movePinnedDirectoriesToFront
 import org.fossify.gallery.extensions.openRecycleBin
-import org.fossify.gallery.extensions.pruneMissingMedia
 import org.fossify.gallery.extensions.removeInvalidDBDirectories
 import org.fossify.gallery.extensions.storeDirectoryItems
 import org.fossify.gallery.extensions.tryDeleteFileDirItem
@@ -116,9 +108,6 @@ import org.fossify.gallery.helpers.GET_ANY_INTENT
 import org.fossify.gallery.helpers.GET_IMAGE_INTENT
 import org.fossify.gallery.helpers.GET_VIDEO_INTENT
 import org.fossify.gallery.helpers.GROUP_BY_DATE_TAKEN_DAILY
-import org.fossify.gallery.helpers.GROUP_BY_DATE_TAKEN_MONTHLY
-import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_DAILY
-import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_MONTHLY
 import org.fossify.gallery.helpers.GROUP_DESCENDING
 import org.fossify.gallery.helpers.MAX_COLUMN_COUNT
 import org.fossify.gallery.helpers.MONTH_MILLISECONDS
@@ -134,7 +123,6 @@ import org.fossify.gallery.helpers.TYPE_IMAGES
 import org.fossify.gallery.helpers.TYPE_RAWS
 import org.fossify.gallery.helpers.TYPE_SVGS
 import org.fossify.gallery.helpers.TYPE_VIDEOS
-import org.fossify.gallery.helpers.directoryScanOrder
 import org.fossify.gallery.helpers.getDefaultFileFilter
 import org.fossify.gallery.helpers.getPermissionToRequest
 import org.fossify.gallery.helpers.getPermissionsToRequest
@@ -155,7 +143,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         private const val PICK_MEDIA = 2
         private const val PICK_WALLPAPER = 3
         private const val DIRECTORY_UPDATE_INTERVAL_MS = 250L
-        private const val LAST_MEDIA_CHECK_PERIOD = 3000L
     }
 
     private var mIsPickImageIntent = false
@@ -166,12 +153,12 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private var mIsSetWallpaperIntent = false
     private var mAllowPickingMultiple = false
     private var mIsThirdPartyIntent = false
-    private var mIsGettingDirs = false
+    private var pendingChange: ScanTrigger? = null
+    private var foreground = false
+    private var loadingScope = ""
     private var mLoadedInitialPhotos = false
     private var mWasDefaultFolderChecked = false
     private var mWasMediaManagementPromptShown = false
-    private var mLatestMediaId = 0L
-    private var mLatestMediaDateId = 0L
 
     // used at "Group direct subfolders" for navigation
     @Volatile
@@ -182,7 +169,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     private var mDateFormat = ""
     private var mTimeFormat = ""
-    private var mLastMediaHandler = Handler()
     private var mTempShowHiddenHandler = Handler()
     private var mZoomListener: MyRecyclerView.MyZoomListener? = null
     @Volatile
@@ -234,10 +220,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             padBottomImeAndSystem = listOf(binding.directoriesGrid)
         )
 
-        binding.directoriesRefreshLayout.setOnRefreshListener { getDirectories() }
+        binding.directoriesRefreshLayout.setOnRefreshListener { getDirectories(ScanTrigger.PULL) }
         storeStateVariables()
         checkWhatsNewDialog()
-        setupLatestMediaId()
 
         if (!config.wereFavoritesPinned) {
             config.addPinnedFolders(hashSetOf(FAVORITES))
@@ -263,7 +248,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
 
         updateWidgets()
-        registerFileUpdateListener()
 
         binding.directoriesSwitchSearching.setOnClickListener {
             launchSearchActivity()
@@ -290,6 +274,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     override fun onResume() {
         super.onResume()
+        foreground = true
+        registerFileUpdateListener()
         updateMenuColors()
         config.isThirdPartyIntent = false
         mDateFormat = config.dateFormat
@@ -306,9 +292,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
 
         if (mStoredScrollHorizontally != config.scrollHorizontally) {
-            mLoadedInitialPhotos = false
             binding.directoriesGrid.adapter = null
-            getDirectories()
         }
 
         if (mStoredTextColor != getProperTextColor()) {
@@ -354,9 +338,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     override fun onPause() {
         super.onPause()
         binding.directoriesRefreshLayout.isRefreshing = false
-        mIsGettingDirs = false
+        foreground = false
+        pendingChange = null
+        unregisterFileUpdateListener()
         storeStateVariables()
-        mLastMediaHandler.removeCallbacksAndMessages(null)
     }
 
     override fun onStop() {
@@ -376,6 +361,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        mLastMediaFetcher?.shouldStop = true
         if (!isChangingConfigurations) {
             config.temporarilyShowHidden = false
             config.temporarilyShowExcluded = false
@@ -383,12 +369,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             config.tempSkipRecycleBin = false
             mTempShowHiddenHandler.removeCallbacksAndMessages(null)
             removeTempFolder()
-            unregisterFileUpdateListener()
-
-            if (!config.showAll) {
-                mLastMediaFetcher?.shouldStop = true
-                GalleryDatabase.destroyInstance()
-            }
         }
     }
 
@@ -535,9 +515,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun startNewPhotoFetcher() {
-        val photoFetcher = NewPhotoFetcher()
-        if (!photoFetcher.isScheduled(applicationContext)) {
-            photoFetcher.scheduleJob(applicationContext)
+        if (!NewPhotoFetcher.isScheduled(applicationContext)) {
+            NewPhotoFetcher.scheduleJob(applicationContext)
         }
     }
 
@@ -615,25 +594,70 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             if (config.showAll) {
                 showAllMedia()
             } else {
-                getDirectories()
+                getDirectories(ScanTrigger.OPEN)
             }
 
             setupLayoutManager()
         }
     }
 
-    private fun getDirectories() {
-        if (mIsGettingDirs) {
-            return
-        }
+    override fun onMediaChanged() {
+        if (mLoadedInitialPhotos || mLastMediaFetcher != null) getDirectories(ScanTrigger.OBSERVER)
+    }
 
-        mLastMediaFetcher?.shouldStop = true
-        mIsGettingDirs = true
-        val getImages = mIsPickImageIntent || mIsGetImageContentIntent
-        val getVideos = mIsPickVideoIntent || mIsGetVideoContentIntent
-
-        getCachedDirectories(getVideos && !getImages, getImages && !getVideos) {
-            gotDirectories(addTempFolderIfNeeded(it))
+    private fun getDirectories(trigger: ScanTrigger = ScanTrigger.CONFIG) {
+        runOnUiThread {
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            val active = mLastMediaFetcher
+            if (active != null && !active.shouldStop) {
+                if (trigger == ScanTrigger.OBSERVER) {
+                    if (pendingChange == null) pendingChange = ScanTrigger.OBSERVER
+                    Diagnostics.event("folders notification coalesced")
+                    return@runOnUiThread
+                }
+                if (trigger == ScanTrigger.PULL || trigger == ScanTrigger.OPEN && loadingScope == indexScope()) {
+                    Diagnostics.event("folders joined trigger=$trigger")
+                    if (trigger == ScanTrigger.PULL) {
+                        pendingChange = ScanTrigger.PULL
+                        binding.directoriesRefreshLayout.isRefreshing = false
+                        toast(R.string.index_already_running)
+                    }
+                    return@runOnUiThread
+                }
+                active.shouldStop = true
+            }
+            pendingChange = null
+            loadingScope = indexScope()
+            if (trigger == ScanTrigger.PULL && libraryIndex.progress != null) {
+                binding.directoriesRefreshLayout.isRefreshing = false
+                toast(R.string.index_already_running)
+            }
+            val fetcher = MediaFetcher(applicationContext)
+            mLastMediaFetcher = fetcher
+            val images = mIsPickImageIntent || mIsGetImageContentIntent
+            val videos = mIsPickVideoIntent || mIsGetVideoContentIntent
+            val current = if (trigger == ScanTrigger.OBSERVER) mDirs.mapTo(ArrayList()) { it.copy() } else null
+            val start = SystemClock.elapsedRealtime()
+            Diagnostics.event("folders request=$trigger sort=${config.directorySorting} grouped=${config.groupDirectSubfolders}")
+            ensureBackgroundThread {
+                try {
+                    val dirs = current ?: cachedDirectoriesSync(videos && !images, images && !videos)
+                    if (!fetcher.shouldStop) gotDirectories(addTempFolderIfNeeded(dirs), fetcher, trigger)
+                } catch (e: Exception) {
+                    Diagnostics.event("folders load failed", e)
+                    if (trigger == ScanTrigger.PULL && !fetcher.shouldStop) toast(R.string.index_failed)
+                } finally {
+                    runOnUiThread finish@{
+                        if (fetcher !== mLastMediaFetcher || isDestroyed) return@finish
+                        mLastMediaFetcher = null
+                        binding.directoriesRefreshLayout.isRefreshing = false
+                        Diagnostics.event("folders done trigger=$trigger cancelled=${fetcher.shouldStop} displayed=${getRecyclerAdapter()?.dirs?.size} elapsedMs=${SystemClock.elapsedRealtime() - start}")
+                        val again = pendingChange
+                        pendingChange = null
+                        if (again != null && foreground && !fetcher.shouldStop) getDirectories(again)
+                    }
+                }
+            }
         }
     }
 
@@ -650,16 +674,13 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     private fun showSortingDialog() {
         ChangeSortingDialog(this, true, false) {
-            binding.directoriesGrid.adapter = null
-            if (config.directorySorting and SORT_BY_DATE_MODIFIED != 0 || config.directorySorting and SORT_BY_DATE_TAKEN != 0) {
-                getDirectories()
-            } else {
-                ensureBackgroundThread {
-                    gotDirectories(getCurrentlyDisplayedDirs())
-                }
+            val sorting = config.directorySorting
+            Diagnostics.event("folders sort=$sorting count=${mDirs.size}")
+            getRecyclerAdapter()?.directorySorting = sorting
+            setupAdapter(mDirs)
+            if (sorting and (SORT_BY_DATE_MODIFIED or SORT_BY_DATE_TAKEN) != 0) {
+                getDirectories(ScanTrigger.CONFIG)
             }
-
-            getRecyclerAdapter()?.directorySorting = config.directorySorting
         }
     }
 
@@ -904,9 +925,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         FilePickerDialog(this, internalStoragePath, false, config.shouldShowHidden, false, true) {
             CreateNewFolderDialog(this, it) {
                 config.tempFolderPath = it
-                ensureBackgroundThread {
-                    gotDirectories(addTempFolderIfNeeded(getCurrentlyDisplayedDirs()))
-                }
+                getDirectories(ScanTrigger.EDIT)
             }
         }
     }
@@ -1093,9 +1112,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
     }
 
-    private fun gotDirectories(newDirs: ArrayList<Directory>) {
-        mIsGettingDirs = false
-
+    private fun gotDirectories(newDirs: ArrayList<Directory>, fetcher: MediaFetcher, trigger: ScanTrigger) {
         // if hidden item showing is disabled but all Favorite items are hidden, hide the Favorites folder
         if (!config.shouldShowHidden) {
             val favoritesFolder = newDirs.firstOrNull { it.areFavorites() }
@@ -1107,17 +1124,15 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             }
         }
 
-        mLastMediaFetcher?.shouldStop = true
-        val fetcher = MediaFetcher(applicationContext)
-        mLastMediaFetcher = fetcher
         fun cancelled() = fetcher.shouldStop || fetcher !== mLastMediaFetcher || isDestroyed || isFinishing
 
-        val byPath = getSortedDirectories(newDirs).associateByTo(LinkedHashMap()) { it.path }
+        val byPath = newDirs.associateByTo(LinkedHashMap()) { it.path }
         var lastUpdate = 0L
         var dirty = false
         val distinctPaths = HashMap<String, String>()
         fun publishDirectories() {
             val prefix = mCurrentPathPrefix
+            val sorting = config.directorySorting
             // Canonicalization touches storage. Resolve each path once per scan, off the UI thread.
             val snapshot = byPath.values.distinctBy { dir ->
                 distinctPaths.getOrPut(dir.path) { dir.path.getDistinctPath() }
@@ -1128,7 +1143,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     mDirs = snapshot
                     mDirsIgnoringSearch = snapshot
                     checkPlaceholderVisibility(snapshot)
-                    if (prefix == mCurrentPathPrefix) {
+                    if (prefix == mCurrentPathPrefix && sorting == config.directorySorting) {
                         displayDirectories(snapshot, prepared, binding.mainMenu.getCurrentQuery(), false)
                     } else {
                         setupAdapter(snapshot)
@@ -1137,145 +1152,49 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             }
             dirty = false
         }
-        publishDirectories()
+        if (trigger != ScanTrigger.OBSERVER) publishDirectories()
 
         val getImages = mIsPickImageIntent || mIsGetImageContentIntent
         val getVideos = mIsPickVideoIntent || mIsGetVideoContentIntent
         val getImagesOnly = getImages && !getVideos
         val getVideosOnly = getVideos && !getImages
-        val favoritePaths = getFavoritePaths().toSet()
-        val hiddenString = getString(R.string.hidden)
-        val albumCovers = config.parseAlbumCovers()
-        val includedFolders = config.includedFolders
-        val noMediaFolders = getNoMediaFoldersSync()
-        val tempFolderPath = config.tempFolderPath
-        val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
-        val paths = directoryScanOrder(fetcher.getFoldersToScan(noMediaFolders), byPath.keys, config.showRecycleBinAtFolders)
-        if (cancelled()) return
-        val lastModifieds = fetcher.getLastModifieds()
-        val dateTakens = fetcher.getDateTakens()
-
-        // fetch files from MediaStore only, unless the app has the MANAGE_EXTERNAL_STORAGE permission on Android 11+
-        val android11Files = fetcher.getAndroid11FolderMedia(
-            isPickImage = getImagesOnly,
-            isPickVideo = getVideosOnly,
-            favoritePaths = favoritePaths,
-            getFavoritePathsOnly = false,
-            getProperDateTaken = true,
-            dateTakens = dateTakens
-        )
-        for (folder in paths) {
-            if (cancelled()) return
-            val cached = byPath[folder]
-            val sorting = config.getFolderSorting(folder)
-            val grouping = config.getFolderGrouping(folder)
-            val getProperDateTaken = config.directorySorting and SORT_BY_DATE_TAKEN != 0
-                    || sorting and SORT_BY_DATE_TAKEN != 0
-                    || grouping and GROUP_BY_DATE_TAKEN_DAILY != 0
-                    || grouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0
-
-            val getProperLastModified = config.directorySorting and SORT_BY_DATE_MODIFIED != 0
-                    || sorting and SORT_BY_DATE_MODIFIED != 0
-                    || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
-                    || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
-
-            val newMedia = fetcher.getFilesFrom(
-                curPath = folder,
-                isPickImage = getImagesOnly,
-                isPickVideo = getVideosOnly,
-                getProperDateTaken = getProperDateTaken,
-                getProperLastModified = getProperLastModified,
-                getProperFileSize = getProperFileSize,
-                favoritePaths = favoritePaths,
-                getVideoDurations = false,
-                lastModifieds = lastModifieds,
-                dateTakens = dateTakens,
-                android11Files = android11Files
-            )
-
-            if (cancelled()) return
-            if (newMedia.isEmpty()) {
-                if (cached == null || folder == tempFolderPath) continue
-                byPath.remove(folder)
-                try {
-                    directoryDB.deleteDirPath(folder)
-                } catch (e: SQLiteException) {
-                    Log.w("Gallery", "Could not remove an empty directory from the cache", e)
-                }
+        val visited = HashSet<String>()
+        val tempFolder = config.tempFolderPath
+        val indexed = applicationContext.libraryIndex.sync(
+            fetcher, trigger, cancelled = ::cancelled, imagesOnly = getImagesOnly, videosOnly = getVideosOnly
+        ) { folder, updated ->
+            visited.add(folder)
+            if (updated == null) {
+                if (folder == tempFolder || byPath.remove(folder) == null) return@sync
             } else {
-                val newDir = createDirectoryFromMedia(
-                    path = folder,
-                    curMedia = newMedia,
-                    albumCovers = albumCovers,
-                    hiddenString = hiddenString,
-                    includedFolders = includedFolders,
-                    getProperFileSize = getProperFileSize,
-                    noMediaFolders = noMediaFolders
-                )
-                if (cached?.copy(subfoldersCount = 0, subfoldersMediaCount = 0) == newDir) continue
-                byPath[folder] = newDir
+                val cached = byPath[folder]
+                if (cached?.copy(subfoldersCount = 0, subfoldersMediaCount = 0) == updated) return@sync
+                byPath[folder] = updated
             }
-
             dirty = true
-            // Show the first discovery immediately, then coalesce subsequent updates.
             val now = SystemClock.elapsedRealtime()
             if (lastUpdate == 0L || now - lastUpdate >= DIRECTORY_UPDATE_INTERVAL_MS) {
                 publishDirectories()
                 lastUpdate = now
             }
-
-            // This scan is already on a worker thread. Avoid a thread per new folder.
-            val updated = byPath[folder] ?: continue
-            if (cancelled()) return
-            try {
-                directoryDB.insert(updated)
-                if (folder != RECYCLE_BIN && folder != FAVORITES) {
-                    if (cached != null) {
-                        pruneMissingMedia(mediaDB.getCachedPaths(folder).asSequence(), newMedia)
-                    }
-                    mediaDB.insertAll(newMedia)
-                }
-            } catch (e: SQLiteException) {
-                Log.w("Gallery", "Could not update the directory cache", e)
-            }
         }
+        if (indexed && byPath.keys.removeAll { it != tempFolder && it !in visited }) dirty = true
         if (cancelled()) return
         if (dirty) publishDirectories()
         val dirs = ArrayList(byPath.values)
 
-        mLoadedInitialPhotos = true
-        if (config.appRunCount > 1) {
-            checkLastMediaChanged()
-        }
-
         runOnUiThread {
             if (cancelled()) return@runOnUiThread
-            binding.directoriesRefreshLayout.isRefreshing = false
-            checkPlaceholderVisibility(dirs)
+            mLoadedInitialPhotos = true
+            val displayed = getRecyclerAdapter()?.dirs ?: dirs
+            if (trigger == ScanTrigger.PULL && foreground) {
+                if (indexed) toast(getString(R.string.index_refreshed, displayed.size)) else toast(R.string.index_failed)
+            }
+            checkPlaceholderVisibility(displayed)
         }
 
         if (dirs.size > 50) {
             excludeSpamFolders(dirs)
-        }
-
-        val excludedFolders = config.excludedFolders
-        val everShownFolders = config.everShownFolders.toMutableSet() as HashSet<String>
-
-        // do not add excluded folders and their subfolders at everShownFolders
-        dirs.filter { dir ->
-            return@filter !excludedFolders.any { dir.path.startsWith(it) }
-        }.mapTo(everShownFolders) { it.path }
-
-        try {
-            // scan the internal storage from time to time for new folders
-            if (config.appRunCount == 1 || config.appRunCount % 30 == 0) {
-                everShownFolders.addAll(getFoldersWithMedia(config.internalStoragePath))
-            }
-
-            // catch some extreme exceptions like too many everShownFolders for storing, shouldnt really happen
-            config.everShownFolders = everShownFolders
-        } catch (e: Exception) {
-            config.everShownFolders = HashSet()
         }
     }
 
@@ -1344,11 +1263,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         textToSearch: String = binding.mainMenu.getCurrentQuery(),
         forceRecreate: Boolean = false
     ) {
-        val distinctDirs = dirs
-            .distinctBy { it.path.getDistinctPath() }
-            .toMutableList() as ArrayList<Directory>
-
-        val sortedDirs = getSortedDirectories(distinctDirs)
+        // Published snapshots have already been deduplicated on the scan worker.
+        val sortedDirs = getSortedDirectories(dirs)
         val dirsToShow = getDirsToShow(
             dirs = sortedDirs,
             allDirs = mDirs,
@@ -1423,40 +1339,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         binding.directoriesFastscroller.setScrollVertically(!scrollHorizontally)
     }
 
-    private fun getCurrentlyDisplayedDirs() = getRecyclerAdapter()?.dirs ?: ArrayList()
-
-    private fun setupLatestMediaId() {
-        ensureBackgroundThread {
-            if (hasPermission(PERMISSION_READ_STORAGE)) {
-                mLatestMediaId = getLatestMediaId()
-                mLatestMediaDateId = getLatestMediaByDateId()
-            }
-        }
-    }
-
-    private fun checkLastMediaChanged() {
-        if (isDestroyed) {
-            return
-        }
-
-        mLastMediaHandler.postDelayed({
-            ensureBackgroundThread {
-                val mediaId = getLatestMediaId()
-                val mediaDateId = getLatestMediaByDateId()
-                if (mLatestMediaId != mediaId || mLatestMediaDateId != mediaDateId) {
-                    mLatestMediaId = mediaId
-                    mLatestMediaDateId = mediaDateId
-                    runOnUiThread {
-                        getDirectories()
-                    }
-                } else {
-                    mLastMediaHandler.removeCallbacksAndMessages(null)
-                    checkLastMediaChanged()
-                }
-            }
-        }, LAST_MEDIA_CHECK_PERIOD)
-    }
-
     private fun checkRecycleBinItems() {
         if (config.useRecycleBin && config.lastBinCheck < System.currentTimeMillis() - DAY_SECONDS * 1000) {
             config.lastBinCheck = System.currentTimeMillis()
@@ -1498,35 +1380,12 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
     }
 
-    private fun getFoldersWithMedia(path: String): HashSet<String> {
-        val folders = HashSet<String>()
-        try {
-            val files = File(path).listFiles()
-            if (files != null) {
-                files.sortBy { !it.isDirectory }
-                for (file in files) {
-                    if (file.isDirectory && !file.startsWith("${config.internalStoragePath}/Android")) {
-                        folders.addAll(getFoldersWithMedia(file.absolutePath))
-                    } else if (file.isFile && file.isMediaFile()) {
-                        folders.add(file.parent ?: "")
-                        break
-                    }
-                }
-            }
-        } catch (ignored: Exception) {
-        }
-
-        return folders
-    }
-
     override fun refreshItems() {
-        getDirectories()
+        getDirectories(ScanTrigger.EDIT)
     }
 
     override fun recheckPinnedFolders() {
-        ensureBackgroundThread {
-            gotDirectories(movePinnedDirectoriesToFront(getCurrentlyDisplayedDirs()))
-        }
+        runOnUiThread { setupAdapter(mDirs) }
     }
 
     override fun updateDirectories(directories: ArrayList<Directory>) {

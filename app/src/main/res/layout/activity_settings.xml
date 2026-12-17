@@ -1003,6 +1003,101 @@
                 layout="@layout/divider" />
 
             <TextView
+                android:id="@+id/settings_index_label"
+                style="@style/SettingsSectionLabelStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/index_title" />
+
+            <LinearLayout
+                style="@style/SettingsHolderTextViewStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <org.fossify.commons.views.MyTextView
+                    android:id="@+id/settings_index_status"
+                    style="@style/SettingsTextLabelStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/index_loading" />
+
+                <org.fossify.commons.views.MyTextView
+                    android:id="@+id/settings_index_info"
+                    style="@style/SettingsTextValueStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:singleLine="false"
+                    android:maxLines="8"
+                    android:accessibilityLiveRegion="polite" />
+
+            </LinearLayout>
+
+            <RelativeLayout
+                android:id="@+id/settings_index_refresh_holder"
+                style="@style/SettingsHolderTextViewOneLinerStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <org.fossify.commons.views.MyTextView
+                    style="@style/SettingsTextLabelStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/index_verify" />
+
+            </RelativeLayout>
+
+            <RelativeLayout
+                android:id="@+id/settings_index_initialize_holder"
+                style="@style/SettingsHolderTextViewStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <org.fossify.commons.views.MyTextView
+                    android:id="@+id/settings_index_initialize_label"
+                    style="@style/SettingsTextLabelStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/index_initialize" />
+
+                <org.fossify.commons.views.MyTextView
+                    style="@style/SettingsTextValueStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_below="@id/settings_index_initialize_label"
+                    android:singleLine="false"
+                    android:maxLines="5"
+                    android:text="@string/index_initialize_summary" />
+
+            </RelativeLayout>
+
+            <RelativeLayout
+                android:id="@+id/settings_export_diagnostics_holder"
+                style="@style/SettingsHolderTextViewStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <org.fossify.commons.views.MyTextView
+                    android:id="@+id/settings_export_diagnostics_label"
+                    style="@style/SettingsTextLabelStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/index_export_log" />
+
+                <org.fossify.commons.views.MyTextView
+                    style="@style/SettingsTextValueStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_below="@id/settings_export_diagnostics_label"
+                    android:singleLine="false"
+                    android:maxLines="5"
+                    android:text="@string/index_export_log_summary" />
+
+            </RelativeLayout>
+
+            <include layout="@layout/divider" />
+
+            <TextView
                 android:id="@+id/settings_migrating_label"
                 style="@style/SettingsSectionLabelStyle"
                 android:layout_width="match_parent"
