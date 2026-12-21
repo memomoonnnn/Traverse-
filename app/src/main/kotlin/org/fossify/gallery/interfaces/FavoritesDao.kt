@@ -17,6 +17,9 @@ interface FavoritesDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun importPaths(favorites: List<Favorite>): List<Long>
 
+    @Query("SELECT full_path FROM favorites WHERE full_path IN (:paths)")
+    fun favoritesIn(paths: List<String>): List<String>
+
     @Query("SELECT full_path FROM favorites ORDER BY full_path")
     fun getAllFavoritePaths(): List<String>
 

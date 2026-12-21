@@ -113,7 +113,7 @@ class MediaAdapter(
     private val viewType = config.getFolderViewType(if (config.showAll) SHOW_ALL else path)
     private val isListViewType = viewType == VIEW_TYPE_LIST
     private var rotatedImagePaths = ArrayList<String>()
-    private var currentMediaHash = media.hashCode()
+    var loadAll: (() -> Unit) -> Unit = { it() }
     private val hasOTGConnected = activity.hasOTGConnected()
 
     private var scrollHorizontally = config.scrollHorizontally
@@ -226,7 +226,7 @@ class MediaAdapter(
             R.id.cab_copy_to -> checkMediaManagementAndCopy(true)
             R.id.cab_move_to -> moveFilesTo()
             R.id.cab_create_shortcut -> createShortcut()
-            R.id.cab_select_all -> selectAll()
+            R.id.cab_select_all -> loadAll { if (selectedKeys.isNotEmpty()) selectAll() }
             R.id.cab_open_with -> openPath()
             R.id.cab_fix_date_taken -> fixDateTaken()
             R.id.cab_set_as -> setAs()
@@ -612,7 +612,6 @@ class MediaAdapter(
                 listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
                 listener?.updateMediaGridDecoration(media)
                 removeSelectedItems(positions)
-                currentMediaHash = media.hashCode()
             }
         }
     }
@@ -625,11 +624,15 @@ class MediaAdapter(
 
     private fun getItemWithKey(key: Int): Medium? = media.firstOrNull { (it as? Medium)?.path?.hashCode() == key } as? Medium
 
+    fun appendMedia(items: List<ThumbnailItem>) {
+        val start = media.size
+        media.addAll(items)
+        notifyItemRangeInserted(start, items.size)
+    }
+
     fun updateMedia(newMedia: ArrayList<ThumbnailItem>) {
-        val thumbnailItems = newMedia.clone() as ArrayList<ThumbnailItem>
-        if (thumbnailItems.hashCode() != currentMediaHash) {
-            currentMediaHash = thumbnailItems.hashCode()
-            media = thumbnailItems
+        if (media != newMedia) {
+            media = ArrayList(newMedia)
             notifyDataSetChanged()
             finishActMode()
         }

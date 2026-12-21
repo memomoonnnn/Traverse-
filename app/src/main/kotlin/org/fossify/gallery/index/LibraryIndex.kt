@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicLong
 import android.provider.MediaStore
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.FAVORITES
+import org.fossify.commons.helpers.SORT_BY_DATE_TAKEN
+import org.fossify.commons.helpers.SORT_DESCENDING
 import org.fossify.commons.helpers.isRPlus
 import org.fossify.gallery.extensions.*
 import org.fossify.gallery.helpers.*
@@ -204,6 +206,34 @@ internal class LibraryIndex private constructor(private val app: Context) {
         } catch (e: Exception) {
             Diagnostics.event("favorites index fallback", e)
             FavoriteLookup(arrayListOf(), paths)
+        }
+    }
+
+    fun openPages(path: String): MediaPages? = connections.read {
+        val config = app.config
+        val sorting = config.getFolderSorting(path)
+        if (sorting and SORT_BY_DATE_TAKEN == 0 || sorting and SORT_DESCENDING != 0 ||
+            config.getFolderGrouping(path) and GROUP_BY_NONE == 0 && !config.scrollHorizontally ||
+            !app.canReadIndex() || resetting || app.isPathOnOTG(path)) return null
+        val source = dao
+        val state = source.state() ?: return null
+        val album = source.album(path) ?: return null
+        val scope = app.indexScope()
+        if (state.status != "ready" || state.scope != scope || album.scope != scope || album.stamp <= 0) return null
+        TakenPages(path) { query ->
+            connections.read page@{
+                val direct = app.directFiles()
+                val generation = app.mediaGeneration()
+                if (resetting || !app.canReadIndex() || dao !== source || path in pending || source.state() != state ||
+                    app.indexScope() != scope || (!direct && generation.isEmpty()) || generation != state.generation ||
+                    direct && (!File(path).canRead() || File(path).lastModified() != album.stamp) ||
+                    !path.shouldFolderBeVisible(if (config.temporarilyShowExcluded) hashSetOf() else config.excludedFolders,
+                        config.includedFolders, config.shouldShowHidden, hashMapOf()) { _, _ -> }) return@page null
+                val rows = source.page(query)
+                if (source.state() != state || source.album(path)?.stamp != album.stamp) return@page null
+                val favorites = app.favoritesDB.favoritesIn(rows.map { it.medium.path }).toHashSet()
+                rows.onEach { it.medium.isFavorite = it.medium.path in favorites }
+            }
         }
     }
 

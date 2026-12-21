@@ -6,15 +6,19 @@ import android.graphics.Bitmap
 import android.os.AsyncTask
 import android.os.Bundle
 import android.os.Handler
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.RelativeLayout
 import androidx.core.net.toUri
+import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
 import com.bumptech.glide.request.target.SimpleTarget
 import com.bumptech.glide.request.transition.Transition
+import java.io.File
+import java.io.IOException
 import org.fossify.commons.dialogs.CreateNewFolderDialog
 import org.fossify.commons.dialogs.RadioGroupDialog
 import org.fossify.commons.extensions.appLockManager
@@ -55,8 +59,6 @@ import org.fossify.commons.views.MyRecyclerView
 import org.fossify.gallery.R
 import org.fossify.gallery.adapters.MediaAdapter
 import org.fossify.gallery.asynctasks.GetMediaAsynctask
-import org.fossify.gallery.index.libraryIndex
-import org.fossify.gallery.index.Diagnostics
 import org.fossify.gallery.databinding.ActivityMediaBinding
 import org.fossify.gallery.dialogs.ChangeGroupingDialog
 import org.fossify.gallery.dialogs.ChangeSortingDialog
@@ -73,13 +75,13 @@ import org.fossify.gallery.extensions.getHumanizedFilename
 import org.fossify.gallery.extensions.isDownloadsFolder
 import org.fossify.gallery.extensions.launchAbout
 import org.fossify.gallery.extensions.launchCamera
-import org.fossify.gallery.extensions.launchSettings
 import org.fossify.gallery.extensions.launchGesturePlayer
+import org.fossify.gallery.extensions.launchSettings
 import org.fossify.gallery.extensions.mediaDB
-import org.fossify.gallery.extensions.pruneMissingMedia
 import org.fossify.gallery.extensions.movePathsInRecycleBin
 import org.fossify.gallery.extensions.openPath
 import org.fossify.gallery.extensions.openRecycleBin
+import org.fossify.gallery.extensions.pruneMissingMedia
 import org.fossify.gallery.extensions.restoreRecycleBinPaths
 import org.fossify.gallery.extensions.showRecycleBinEmptyingDialog
 import org.fossify.gallery.extensions.showRestoreConfirmationDialog
@@ -105,12 +107,15 @@ import org.fossify.gallery.helpers.SKIP_AUTHENTICATION
 import org.fossify.gallery.helpers.SLIDESHOW_START_ON_ENTER
 import org.fossify.gallery.helpers.VIDEO_PLAYER_APP
 import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
+import org.fossify.gallery.index.Diagnostics
+import org.fossify.gallery.index.MEDIA_PAGE_SIZE
+import org.fossify.gallery.index.MediaPages
+import org.fossify.gallery.index.libraryIndex
+import org.fossify.gallery.index.readAtLeast
 import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import org.fossify.gallery.models.ThumbnailSection
-import java.io.File
-import java.io.IOException
 
 class MediaActivity : SimpleActivity(), MediaOperationsListener {
     override var isSearchBarEnabled = true
@@ -128,6 +133,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mWasFullscreenViewOpen = false
     private var mLastSearchedText = ""
     @Volatile private var mediaRequest = 0L
+    private var pages: MediaPages? = null
+    private var readingPage = false
+    private var whenComplete: (() -> Unit)? = null
     private var pendingNotification = false
     private var pendingPull = false
     private var mTempShowHiddenHandler = Handler()
@@ -173,6 +181,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             return
         }
 
+        binding.mediaGrid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) = loadNearEnd()
+        })
         setupOptionsMenu()
         refreshMenuItems()
         storeStateVariables()
@@ -271,6 +282,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         storeStateVariables()
         unregisterFileUpdateListener()
         mediaRequest++
+        pages = null
+        readingPage = false
+        whenComplete = null
         pendingNotification = false
         pendingPull = false
         mCurrAsyncTask?.stopFetching()
@@ -394,7 +408,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun startSlideshow() {
+    private fun startSlideshow() = withCompleteMedia { launchSlideshow() }
+
+    private fun launchSlideshow() {
         if (mMedia.isNotEmpty()) {
             hideKeyboard()
             Intent(this, ViewPagerActivity::class.java).apply {
@@ -428,15 +444,29 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun searchQueryChanged(text: String) {
+        if (text.isEmpty()) {
+            handleGridSpacing()
+            getMediaAdapter()?.updateMedia(mMedia)
+            binding.mediaEmptyTextPlaceholder.beGone()
+            binding.mediaFastscroller.beVisible()
+            return
+        }
+        if (pages != null) {
+            withCompleteMedia { searchQueryChanged(mLastSearchedText) }
+            return
+        }
+        val request = mediaRequest
+        val snapshot = mMedia
         ensureBackgroundThread {
             try {
-                val filtered = mMedia
+                val filtered = snapshot
                     .filter { it is Medium && it.name.contains(text, true) } as ArrayList
                 filtered.sortBy { it is Medium && !it.name.startsWith(text, true) }
                 val grouped = MediaFetcher(applicationContext).groupMedia(
                     media = filtered as ArrayList<Medium>, path = mPath
                 )
                 runOnUiThread {
+                    if (request != mediaRequest || text != mLastSearchedText || snapshot !== mMedia) return@runOnUiThread
                     if (grouped.isEmpty()) {
                         binding.mediaEmptyTextPlaceholder.text =
                             getString(org.fossify.commons.R.string.no_items_found)
@@ -511,6 +541,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                     itemClicked(it.path)
                 }
             }.apply {
+                loadAll = ::withCompleteMedia
                 setupZoomListener(mZoomListener)
                 binding.mediaGrid.adapter = this
             }
@@ -522,6 +553,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
             setupLayoutManager()
             handleGridSpacing()
+            if (mLastSearchedText.isNotEmpty()) searchQueryChanged(mLastSearchedText)
         } else if (mLastSearchedText.isEmpty()) {
             (currAdapter as MediaAdapter).updateMedia(mMedia)
             handleGridSpacing()
@@ -645,8 +677,120 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         val request = ++mediaRequest
         Diagnostics.event("media request=$request all=$mShowAll favorites=${mPath == FAVORITES} pull=$manual notified=$fromNotification")
 
+        val initial = !mLoadedInitialPhotos
         mIsGettingMedia = true
-        if (mLoadedInitialPhotos || mPath == FAVORITES) {
+        mLoadedInitialPhotos = true
+        mCurrAsyncTask?.stopFetching()
+        pages = null
+        readingPage = false
+        whenComplete = null
+        if (!manual && !fromNotification && !mShowAll && mPath != FAVORITES && mPath != RECYCLE_BIN &&
+            !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent && mLastSearchedText.isEmpty()) {
+            val start = SystemClock.elapsedRealtime()
+            val minimum = if (initial) MEDIA_PAGE_SIZE else maxOf(MEDIA_PAGE_SIZE, mMedia.size)
+            ensureBackgroundThread {
+                val result = runCatching {
+                    val source = libraryIndex.openPages(mPath) ?: return@runCatching null
+                    val first = source.readAtLeast(minimum) { mediaRequest != request } ?: return@runCatching null
+                    source to first
+                }.onFailure { Diagnostics.event("grid page fallback", it) }.getOrNull()
+                runOnUiThread {
+                    if (request != mediaRequest || isDestroyed) return@runOnUiThread
+                    if (result == null || result.second.items.isEmpty() || mLastSearchedText.isNotEmpty()) {
+                        loadUnpaged(request, initial, fromNotification, manual)
+                    } else {
+                        val (source, first) = result
+                        pages = source.takeIf { first.more }
+                        gotMedia(first.items, false, true, request)
+                        binding.mediaGrid.doOnPreDraw {
+                            if (mediaRequest == request) {
+                                val runtime = Runtime.getRuntime()
+                                Diagnostics.event("grid first rows=${first.items.size} elapsedMs=${SystemClock.elapsedRealtime() - start} " +
+                                    "heapBytes=${runtime.totalMemory() - runtime.freeMemory()}")
+                                it.post { loadNearEnd() }
+                            }
+                        }
+                        finishLoading()
+                    }
+                }
+            }
+        } else {
+            loadUnpaged(request, initial, fromNotification, manual)
+        }
+    }
+
+    private fun loadNearEnd() {
+        if (pages == null || readingPage) return
+        val grid = binding.mediaGrid.layoutManager as? GridLayoutManager ?: return
+        if (grid.findLastVisibleItemPosition() >= mMedia.size - maxOf(48, grid.spanCount * 4)) loadNext()
+    }
+
+    // Search, select-all and playback need the entire sequence, even before the first scroll.
+    private fun withCompleteMedia(action: () -> Unit) {
+        if (pages == null) {
+            action()
+        } else {
+            whenComplete = action
+            binding.mediaRefreshLayout.isRefreshing = true
+            loadNext()
+        }
+    }
+
+    private fun loadNext() {
+        val source = pages ?: return
+        if (readingPage) return
+        readingPage = true
+        val request = mediaRequest
+        val minimum = if (whenComplete == null) MEDIA_PAGE_SIZE else Int.MAX_VALUE
+        ensureBackgroundThread {
+            val page = runCatching {
+                source.readAtLeast(minimum) { request != mediaRequest }
+            }.onFailure { Diagnostics.event("grid continuation fallback", it) }.getOrNull()
+            runOnUiThread {
+                if (request != mediaRequest || isDestroyed) return@runOnUiThread
+                readingPage = false
+                if (page == null) {
+                    pages = null
+                    mIsGettingMedia = true
+                    startAsyncTask(request, false, false)
+                    return@runOnUiThread
+                }
+                mMedia.addAll(page.items)
+                getMediaAdapter()?.appendMedia(page.items)
+                if (!page.more) {
+                    pages = null
+                    binding.mediaRefreshLayout.isRefreshing = false
+                    runPendingAction()
+                } else if (whenComplete != null) {
+                    loadNext()
+                } else {
+                    binding.mediaGrid.post { loadNearEnd() }
+                }
+            }
+        }
+    }
+
+    private fun runPendingAction() {
+        val action = whenComplete
+        whenComplete = null
+        action?.invoke()
+    }
+
+    private fun finishLoading() {
+        mIsGettingMedia = false
+        binding.mediaRefreshLayout.isRefreshing = false
+        if (pendingPull || pendingNotification) {
+            val pull = pendingPull
+            pendingPull = false
+            pendingNotification = false
+            if (pull) getMedia(manual = true) else onMediaChanged()
+        } else if (pages == null) {
+            runPendingAction()
+        }
+    }
+
+    private fun loadUnpaged(request: Long, initial: Boolean, fromNotification: Boolean, manual: Boolean) {
+        if (!initial || mPath == FAVORITES) {
             startAsyncTask(request, fromNotification, manual)
         } else {
             getCachedMedia(
@@ -665,8 +809,6 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 runOnUiThread { if (request == mediaRequest) startAsyncTask(request, fromNotification, manual) }
             }
         }
-
-        mLoadedInitialPhotos = true
     }
 
     private fun startAsyncTask(request: Long, fromNotification: Boolean, manual: Boolean) {
@@ -707,15 +849,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 } finally {
                     runOnUiThread {
                         if (request == mediaRequest && !isDestroyed) {
-                            mIsGettingMedia = false
-                            binding.mediaRefreshLayout.isRefreshing = false
                             Diagnostics.event("media done request=$request items=${newMedia.size} indexed=$indexed")
-                            if (pendingPull || pendingNotification) {
-                                val pull = pendingPull
-                                pendingPull = false
-                                pendingNotification = false
-                                if (pull) getMedia(manual = true) else onMediaChanged()
-                            }
+                            finishLoading()
                         }
                     }
                 }
@@ -1112,7 +1247,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 }
             }
 
-            if (mMedia.isEmpty()) {
+            if (pages != null) {
+                libraryIndex.changed(mPath)
+                getMedia()
+            } else if (mMedia.isEmpty()) {
                 deleteDirectoryIfEmpty()
                 deleteDBDirectory()
                 finish()

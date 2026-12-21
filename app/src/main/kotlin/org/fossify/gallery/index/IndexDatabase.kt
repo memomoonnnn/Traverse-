@@ -94,6 +94,9 @@ abstract class IndexDao {
         MIN(date_taken) AS firstTaken, MAX(date_taken) AS lastTaken FROM files GROUP BY folder""")
     abstract fun folderDates(): List<FolderDates>
 
+    @RawQuery
+    abstract fun page(query: androidx.sqlite.db.SupportSQLiteQuery): List<FileRow>
+
     @Query("SELECT * FROM files WHERE folder = :folder")
     abstract fun files(folder: String): List<FileRow>
 
