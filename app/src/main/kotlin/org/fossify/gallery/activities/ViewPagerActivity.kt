@@ -177,6 +177,7 @@ import org.fossify.gallery.helpers.TYPE_RAWS
 import org.fossify.gallery.helpers.TYPE_SVGS
 import org.fossify.gallery.helpers.TYPE_VIDEOS
 import org.fossify.gallery.helpers.getPermissionToRequest
+import org.fossify.gallery.helpers.SlideshowRound
 import org.fossify.gallery.helpers.ViewerHandoff
 import org.fossify.gallery.helpers.refreshedPosition
 import org.fossify.gallery.helpers.viewerPosition
@@ -195,9 +196,16 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private var mPath = ""
     private var mDirectory = ""
     private var mIsFullScreen = false
-    private var mPos = -1
+    private var browsePosition = -1
+    private var round: SlideshowRound? = null
+    private var mPos: Int
+        get() = round?.position ?: browsePosition
+        set(value) {
+            val active = round
+            if (active == null) browsePosition = value else active.position = value
+        }
     private var mShowAll = false
-    private var mIsSlideshowActive = false
+    private val mIsSlideshowActive get() = round?.playing == true
     private var refreshTask: GetMediaAsynctask? = null
     private var pendingRefresh: List<ThumbnailItem>? = null
     private var pagerMoving = false
@@ -206,9 +214,10 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private var mSlideshowHandler = Handler()
     private var mSlideshowInterval = SLIDESHOW_DEFAULT_INTERVAL
     private var mSlideshowMoveBackwards = false
-    private var mSlideshowMedia = mutableListOf<Medium>()
-    private var mAreSlideShowMediaVisible = false
-    private var mRandomSlideshowStopped = false
+    private var slideAnimator: ValueAnimator? = null
+    private var viewerResumed = false
+    private var startWhenLoaded = false
+    private var refreshAfterPlayback = false
 
     private var mIsOrientationLocked = false
 
@@ -254,6 +263,9 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
 
         if (mDirectory.isNotEmpty()) registerFileUpdateListener()
+        viewerResumed = true
+        round?.let { resumeSlideshow(it) }
+        if (startWhenLoaded) startSlideshow()
         initBottomActions()
         mOriginalBrightness = window.updateBrightness(config.maxBrightness, mOriginalBrightness)
         setupOrientation()
@@ -265,8 +277,12 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     override fun onPause() {
         super.onPause()
+        viewerResumed = false
         unregisterFileUpdateListener()
-        stopSlideshow()
+        if (round != null) {
+            refreshAfterPlayback = true
+            pauseSlideshow()
+        }
     }
 
     override fun onDestroy() {
@@ -604,6 +620,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     private fun checkSlideshowOnEnter() {
         if (intent.getBooleanExtra(SLIDESHOW_START_ON_ENTER, false)) {
+            intent.removeExtra(SLIDESHOW_START_ON_ENTER)
             initSlideshow()
         }
     }
@@ -615,27 +632,48 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun startSlideshow() {
-        if (getMediaForSlideshow()) {
-            binding.viewPager.onGlobalLayout {
-                if (!isDestroyed) {
-                    if (config.slideshowAnimation == SLIDESHOW_ANIMATION_FADE) {
-                        binding.viewPager.setPageTransformer(false, FadePageTransformer())
-                    }
-
-                    hideSystemUI()
-                    if (!mIsFullScreen) {
-                        mIsFullScreen = true
-                        fullscreenToggled()
-                    }
-                    mRandomSlideshowStopped = false
-                    mSlideshowInterval = config.slideshowInterval
-                    mSlideshowMoveBackwards = config.slideshowMoveBackwards
-                    mIsSlideshowActive = true
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    scheduleSwipe()
-                }
-            }
+        if (round != null) return
+        // A grid snapshot can contain only the pages already visited.
+        if (!viewerResumed || refreshTask != null || pendingRefresh != null) {
+            startWhenLoaded = true
+            return
         }
+        startWhenLoaded = false
+        mSlideshowInterval = config.slideshowInterval
+        mSlideshowMoveBackwards = config.slideshowMoveBackwards
+        val next = SlideshowRound.create(
+            mMediaFiles, getCurrentPath(), config.slideshowIncludeVideos, config.slideshowIncludeGIFs,
+            config.slideshowRandomOrder, mSlideshowMoveBackwards
+        )
+        if (next == null) {
+            toast(R.string.no_media_for_slideshow)
+            return
+        }
+        round = next
+        updatePagerItems(next.items)
+        if (config.slideshowAnimation == SLIDESHOW_ANIMATION_FADE) {
+            binding.viewPager.setPageTransformer(false, FadePageTransformer())
+        }
+        hideSystemUI()
+        mIsFullScreen = true
+        fullscreenToggled()
+        resumeSlideshow(next)
+    }
+
+    private fun resumeSlideshow(active: SlideshowRound) {
+        active.resume()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        binding.viewPager.post {
+            if (active === round && active.playing && !isDestroyed) scheduleSwipe()
+        }
+    }
+
+    private fun pauseSlideshow() {
+        round?.pause()
+        mSlideshowHandler.removeCallbacksAndMessages(null)
+        slideAnimator?.cancel()
+        slideAnimator = null
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun goToNextMedium(forward: Boolean) {
@@ -653,21 +691,22 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         val animator = ValueAnimator.ofInt(0, binding.viewPager.width)
         animator.addListener(object : Animator.AnimatorListener {
             override fun onAnimationEnd(animation: Animator) {
-                if (binding.viewPager.isFakeDragging) {
+                slideAnimator = null
+                if (mIsSlideshowActive && binding.viewPager.isFakeDragging) {
                     try {
                         binding.viewPager.endFakeDrag()
                     } catch (ignored: Exception) {
                         stopSlideshow()
                     }
 
-                    if (binding.viewPager.currentItem == oldPosition) {
+                    if (mIsSlideshowActive && binding.viewPager.currentItem == oldPosition) {
                         slideshowEnded(forward)
                     }
                 }
             }
 
             override fun onAnimationCancel(animation: Animator) {
-                binding.viewPager.endFakeDrag()
+                if (binding.viewPager.isFakeDragging) runCatching { binding.viewPager.endFakeDrag() }
             }
 
             override fun onAnimationStart(animation: Animator) {}
@@ -698,12 +737,20 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             }
         })
 
-        binding.viewPager.beginFakeDrag()
-        animator.start()
+        if (binding.viewPager.beginFakeDrag()) {
+            slideAnimator = animator
+            animator.start()
+        } else {
+            scheduleSwipe()
+        }
     }
 
     private fun slideshowEnded(forward: Boolean) {
         if (config.loopSlideshow) {
+            if (round?.items?.size == 1) {
+                scheduleSwipe()
+                return
+            }
             if (forward) {
                 binding.viewPager.setCurrentItem(0, false)
             } else {
@@ -715,18 +762,29 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
     }
 
-    private fun stopSlideshow() {
-        if (mIsSlideshowActive) {
-            binding.viewPager.setPageTransformer(false, DefaultPageTransformer())
-            mIsSlideshowActive = false
-            showSystemUI()
-            mSlideshowHandler.removeCallbacksAndMessages(null)
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            mAreSlideShowMediaVisible = false
+    override fun onBackPressedCompat(): Boolean {
+        if (round == null) return false
+        stopSlideshow()
+        return true
+    }
 
-            if (config.slideshowRandomOrder) {
-                mRandomSlideshowStopped = true
-            }
+    private fun stopSlideshow() {
+        val active = round ?: return
+        pauseSlideshow()
+        browsePosition = active.browsePosition(mMediaFiles, browsePosition)
+        round = null
+        binding.viewPager.setPageTransformer(false, DefaultPageTransformer())
+        updatePagerItems(mMediaFiles)
+        updateActionbarTitle()
+        refreshMenuItems()
+        showSystemUI()
+        if (mIsFullScreen) {
+            mIsFullScreen = false
+            fullscreenToggled()
+        }
+        if (refreshAfterPlayback) {
+            refreshAfterPlayback = false
+            refreshViewPager()
         }
     }
 
@@ -740,7 +798,8 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                     }
                 }, mSlideshowInterval * 1000L)
             } else {
-                (getCurrentFragment() as? VideoFragment)!!.playVideo()
+                val video = getCurrentFragment() as? VideoFragment
+                if (video != null) video.playVideo() else mSlideshowHandler.postDelayed({ scheduleSwipe() }, 100)
             }
         }
     }
@@ -750,28 +809,6 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             goToNextMedium(!mSlideshowMoveBackwards)
         } else {
             animatePagerTransition(!mSlideshowMoveBackwards)
-        }
-    }
-
-    private fun getMediaForSlideshow(): Boolean {
-        mSlideshowMedia = mMediaFiles.filter {
-            it.isImage() || it.isPortrait() || (config.slideshowIncludeVideos && it.isVideo() || (config.slideshowIncludeGIFs && it.isGIF()))
-        }.toMutableList()
-
-        if (config.slideshowRandomOrder) {
-            mSlideshowMedia.shuffle()
-            mPos = 0
-        } else {
-            mPos = viewerPosition(mSlideshowMedia, getCurrentPath(), 0)
-        }
-
-        return if (mSlideshowMedia.isEmpty()) {
-            toast(R.string.no_media_for_slideshow)
-            false
-        } else {
-            updatePagerItems(mSlideshowMedia)
-            mAreSlideShowMediaVisible = true
-            true
         }
     }
 
@@ -1315,7 +1352,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     override fun onMediaChanged() {
-        if (mDirectory.isNotEmpty() && !mIsSlideshowActive) refreshViewPager()
+        if (round != null) refreshAfterPlayback = true else if (mDirectory.isNotEmpty()) refreshViewPager()
     }
 
     private fun cancelRefresh() {
@@ -1332,13 +1369,22 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         task = GetMediaAsynctask(applicationContext, mDirectory, showAll = mShowAll) { items ->
             if (isFinishing || isDestroyed || refreshTask !== task) return@GetMediaAsynctask
             refreshTask = null
-            if (task.failed) return@GetMediaAsynctask
-            if (!mAreSlideShowMediaVisible && !mRandomSlideshowStopped) {
-                if (pagerMoving) pendingRefresh = items else gotMedia(items)
+            if (task.failed) {
+                if (startWhenLoaded) toast(R.string.index_failed)
+                startWhenLoaded = false
+                return@GetMediaAsynctask
             }
+            if (round != null) refreshAfterPlayback = true
+            else if (pagerMoving) pendingRefresh = items
+            else applyRefresh(items)
         }
         refreshTask = task
         task.execute()
+    }
+
+    private fun applyRefresh(items: List<ThumbnailItem>) {
+        gotMedia(items)
+        if (startWhenLoaded && !isFinishing) startSlideshow()
     }
 
     private fun gotMedia(thumbnailItems: List<ThumbnailItem>) {
@@ -1351,7 +1397,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
 
         val isPlaying = (getCurrentFragment() as? VideoFragment)?.mIsPlaying == true
-        if (isPlaying && !isExternalIntent()) {
+        if (isPlaying && !isExternalIntent() && !startWhenLoaded) {
             return
         }
 
@@ -1458,7 +1504,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 putExtra(IS_FROM_GALLERY, true)
                 putExtra(REAL_FILE_PATH, path)
                 putExtra(SHOW_PREV_ITEM, binding.viewPager.currentItem != 0)
-                putExtra(SHOW_NEXT_ITEM, binding.viewPager.currentItem != mMediaFiles.lastIndex)
+                putExtra(SHOW_NEXT_ITEM, binding.viewPager.currentItem != getCurrentMedia().lastIndex)
 
                 try {
                     startActivityForResult(this, REQUEST_VIEW_VIDEO)
@@ -1518,7 +1564,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
     }
 
-    private fun getCurrentMedia() = if (mAreSlideShowMediaVisible || mRandomSlideshowStopped) mSlideshowMedia else mMediaFiles
+    private fun getCurrentMedia() = round?.items ?: mMediaFiles
 
     private fun getCurrentPath() = getCurrentMedium()?.path ?: ""
 
@@ -1538,10 +1584,10 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         if (!pagerMoving && getCurrentMedium() != null) {
             checkOrientation()
             binding.viewPager.post {
-                if (!pagerMoving && !isDestroyed && !isFinishing && !mAreSlideShowMediaVisible && !mRandomSlideshowStopped) {
+                if (!pagerMoving && !isDestroyed && !isFinishing && round == null) {
                     val items = pendingRefresh ?: return@post
                     pendingRefresh = null
-                    gotMedia(items)
+                    applyRefresh(items)
                 }
             }
         }
