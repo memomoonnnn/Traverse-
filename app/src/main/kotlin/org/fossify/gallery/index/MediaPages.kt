@@ -50,7 +50,7 @@ internal class DatePages(
     private val order: DateOrder,
     private val query: (SimpleSQLiteQuery) -> List<FileRow>?
 ) : MediaPages {
-    private var statement = SimpleSQLiteQuery(order.first, arrayOf(folder, MEDIA_PAGE_SIZE + 1))
+    private var statement = SimpleSQLiteQuery(order.first, arrayOf<Any>(folder, MEDIA_PAGE_SIZE + 1))
 
     override fun next(): MediaPage? {
         val rows = query(statement) ?: return null
@@ -63,10 +63,10 @@ internal class DatePages(
             val id = last.fileKey
             val limit = MEDIA_PAGE_SIZE + 1
             val args = when (order) {
-                DateOrder.TAKEN -> arrayOf(folder, taken, id, limit)
-                DateOrder.TAKEN_DESC -> arrayOf(folder, taken, taken, id, limit)
-                DateOrder.MODIFIED -> arrayOf(folder, modified, taken, id, limit)
-                DateOrder.MODIFIED_DESC -> arrayOf(folder, modified, modified, taken, id, limit)
+                DateOrder.TAKEN -> arrayOf<Any>(folder, taken, id, limit)
+                DateOrder.TAKEN_DESC -> arrayOf<Any>(folder, taken, taken, id, limit)
+                DateOrder.MODIFIED -> arrayOf<Any>(folder, modified, taken, id, limit)
+                DateOrder.MODIFIED_DESC -> arrayOf<Any>(folder, modified, modified, taken, id, limit)
             }
             statement = SimpleSQLiteQuery(order.next, args)
         }
