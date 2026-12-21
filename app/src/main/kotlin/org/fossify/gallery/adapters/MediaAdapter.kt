@@ -85,6 +85,7 @@ import org.fossify.gallery.extensions.tryCopyMoveFilesTo
 import org.fossify.gallery.extensions.updateDBMediaPath
 import org.fossify.gallery.extensions.updateFavorite
 import org.fossify.gallery.extensions.updateFavoritePaths
+import org.fossify.gallery.helpers.GridSelectionKeys
 import org.fossify.gallery.helpers.PATH
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import org.fossify.gallery.helpers.ROUNDED_CORNERS_BIG
@@ -119,6 +120,7 @@ class MediaAdapter(
     private val ITEM_MEDIUM_VIDEO_PORTRAIT = 1
     private val ITEM_MEDIUM_PHOTO = 2
 
+    private val selection = GridSelectionKeys()
     private val config = activity.config
     private val viewType = config.getFolderViewType(if (config.showAll) SHOW_ALL else path)
     private val isListViewType = viewType == VIEW_TYPE_LIST
@@ -177,7 +179,7 @@ class MediaAdapter(
         val allowLongPress = (!isAGetIntent || allowMultiplePicks) && tmbItem is Medium
         holder.bindView(tmbItem, tmbItem is Medium, allowLongPress) { itemView, adapterPosition ->
             if (tmbItem is Medium) {
-                setupThumbnail(itemView, tmbItem)
+                setupThumbnail(itemView, tmbItem, position)
             } else {
                 setupSection(itemView, tmbItem as ThumbnailSection)
             }
@@ -254,13 +256,13 @@ class MediaAdapter(
         }
     }
 
-    override fun getSelectableItemCount() = media.filter { it is Medium }.size
+    override fun getSelectableItemCount() = media.count { it is Medium }
 
     override fun getIsItemSelectable(position: Int) = !isASectionTitle(position)
 
-    override fun getItemSelectionKey(position: Int) = (media.getOrNull(position) as? Medium)?.path?.hashCode()
+    override fun getItemSelectionKey(position: Int) = selection.key(media, position)
 
-    override fun getItemKeyPosition(key: Int) = media.indexOfFirst { (it as? Medium)?.path?.hashCode() == key }
+    override fun getItemKeyPosition(key: Int) = selection.position(media, key)
 
     override fun onActionModeCreated() {}
 
@@ -677,17 +679,14 @@ class MediaAdapter(
                     return@checkManageMediaOrHandleSAFDialogSdk30
                 }
 
-                val fileDirItems = ArrayList<FileDirItem>(selectedKeys.size)
-                val removeMedia = ArrayList<Medium>(selectedKeys.size)
+                // Permissions can return after a refresh or a change of selection.
+                if (selectedPaths != getSelectedPaths()) return@checkManageMediaOrHandleSAFDialogSdk30
+                val fileDirItems = selectedItems.mapTo(ArrayList()) { medium -> medium.toFileDirItem() }
                 val positions = getSelectedItemPositions()
-
-                selectedItems.forEach { medium ->
-                    fileDirItems.add(medium.toFileDirItem())
-                    removeMedia.add(medium)
-                }
-
+                val paths = selectedPaths.toHashSet()
                 clearPreloads()
-                media.removeAll(removeMedia)
+                selection.retire(media.size)
+                media.removeAll { item -> item is Medium && item.path in paths }
                 listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
                 listener?.updateMediaGridDecoration(media)
                 removeSelectedItems(positions)
@@ -701,7 +700,7 @@ class MediaAdapter(
 
     private fun getFirstSelectedItemPath() = getItemWithKey(selectedKeys.first())?.path
 
-    private fun getItemWithKey(key: Int): Medium? = media.firstOrNull { (it as? Medium)?.path?.hashCode() == key } as? Medium
+    private fun getItemWithKey(key: Int): Medium? = media.getOrNull(getItemKeyPosition(key)) as? Medium
 
     fun appendMedia(items: List<ThumbnailItem>) {
         val start = media.size
@@ -711,10 +710,11 @@ class MediaAdapter(
 
     fun updateMedia(newMedia: ArrayList<ThumbnailItem>) {
         if (media != newMedia) {
+            finishActMode()
             clearPreloads()
+            selection.retire(media.size)
             media = ArrayList(newMedia)
             notifyDataSetChanged()
-            finishActMode()
         }
     }
 
@@ -740,8 +740,8 @@ class MediaAdapter(
         notifyDataSetChanged()
     }
 
-    private fun setupThumbnail(view: View, medium: Medium) {
-        val isSelected = selectedKeys.contains(medium.path.hashCode())
+    private fun setupThumbnail(view: View, medium: Medium, position: Int) {
+        val isSelected = selectedKeys.isNotEmpty() && getItemSelectionKey(position) in selectedKeys
         bindItem(view, medium).apply {
             val padding = if (config.thumbnailSpacing <= 1) {
                 config.thumbnailSpacing
