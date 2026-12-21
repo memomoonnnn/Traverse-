@@ -125,7 +125,6 @@ import org.fossify.gallery.extensions.tryCopyMoveFilesTo
 import org.fossify.gallery.extensions.tryDeleteFileDirItem
 import org.fossify.gallery.extensions.updateDBMediaPath
 import org.fossify.gallery.extensions.updateFavorite
-import org.fossify.gallery.extensions.updateFavoritePaths
 import org.fossify.gallery.fragments.PhotoFragment
 import org.fossify.gallery.fragments.VideoFragment
 import org.fossify.gallery.fragments.ViewPagerFragment
@@ -178,6 +177,8 @@ import org.fossify.gallery.helpers.TYPE_RAWS
 import org.fossify.gallery.helpers.TYPE_SVGS
 import org.fossify.gallery.helpers.TYPE_VIDEOS
 import org.fossify.gallery.helpers.getPermissionToRequest
+import org.fossify.gallery.helpers.ViewerHandoff
+import org.fossify.gallery.helpers.refreshedPosition
 import org.fossify.gallery.helpers.viewerPosition
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
@@ -197,7 +198,10 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private var mPos = -1
     private var mShowAll = false
     private var mIsSlideshowActive = false
-    private var mPrevHashcode = 0
+    private var refreshTask: GetMediaAsynctask? = null
+    private var pendingRefresh: List<ThumbnailItem>? = null
+    private var pagerMoving = false
+    private var forceRefresh = false
 
     private var mSlideshowHandler = Handler()
     private var mSlideshowInterval = SLIDESHOW_DEFAULT_INTERVAL
@@ -232,7 +236,6 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         refreshMenuItems()
 
         window.decorView.setBackgroundColor(getProperBackgroundColor())
-        ArrayList(MediaActivity.mMedia).filterIsInstanceTo(mMediaFiles, Medium::class.java)
 
         requestMediaPermissions {
             initViewPager(
@@ -250,6 +253,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             return
         }
 
+        if (mDirectory.isNotEmpty()) registerFileUpdateListener()
         initBottomActions()
         mOriginalBrightness = window.updateBrightness(config.maxBrightness, mOriginalBrightness)
         setupOrientation()
@@ -261,11 +265,13 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     override fun onPause() {
         super.onPause()
+        unregisterFileUpdateListener()
         stopSlideshow()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        cancelRefresh()
         ColorModeHelper.resetColorMode(this)
 
         if (intent.extras?.containsKey(IS_VIEW_INTENT) == true) {
@@ -389,7 +395,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
         if (requestCode == REQUEST_EDIT_IMAGE && resultCode == Activity.RESULT_OK && resultData != null) {
-            mPrevHashcode = 0
+            forceRefresh = true
             refreshViewPager()
         } else if (requestCode == REQUEST_SET_AS && resultCode == Activity.RESULT_OK) {
             toast(R.string.wallpaper_set_successfully)
@@ -422,7 +428,9 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 mPath = savedPath.ifEmpty { intent.getStringExtra(PATH).orEmpty() }
 
                 // make sure "Open Recycle Bin" works well with "Show all folders content"
-                mShowAll = config.showAll && (mPath.isNotEmpty() && !mPath.startsWith(recycleBinPath))
+                mShowAll = intent.getBooleanExtra(SHOW_ALL, config.showAll) &&
+                    !intent.getBooleanExtra(SHOW_FAVORITES, false) && !intent.getBooleanExtra(SHOW_RECYCLE_BIN, false) &&
+                    mPath.isNotEmpty() && !mPath.startsWith(recycleBinPath)
             } catch (e: Exception) {
                 showErrorToast(e)
                 finish()
@@ -482,6 +490,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             config.isThirdPartyIntent = true
         }
 
+        ViewerHandoff.take(intent.getStringExtra(ViewerHandoff.EXTRA))?.let { mMediaFiles = it }
         val isShowingFavorites = intent.getBooleanExtra(SHOW_FAVORITES, false)
         val isShowingRecycleBin = intent.getBooleanExtra(SHOW_RECYCLE_BIN, false)
         mDirectory = when {
@@ -489,6 +498,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             isShowingRecycleBin -> RECYCLE_BIN
             else -> mPath.getParentPath()
         }
+        registerFileUpdateListener()
         binding.mediumViewerToolbar.title = mPath.getFilenameFromPath()
 
         binding.viewPager.onGlobalLayout {
@@ -587,7 +597,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 adapter = pagerAdapter
                 pagerAdapter.shouldInitFragment = true
                 addOnPageChangeListener(this@ViewPagerActivity)
-                currentItem = mPos
+                setCurrentItem(mPos, false)
             }
         }
     }
@@ -793,8 +803,25 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
             config.tempFolderPath = ""
             if (!isCopyOperation) {
-                refreshViewPager()
-                updateFavoritePaths(fileDirItems, it)
+                cancelRefresh()
+                ensureBackgroundThread {
+                    updateDBMediaPath(currPath, newPath)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            if (mFavoritePaths.remove(currPath)) mFavoritePaths.add(newPath)
+                            if (mShowAll || mDirectory == FAVORITES || mDirectory == newPath.getParentPath()) {
+                                mMediaFiles.firstOrNull { it.path == currPath }?.apply {
+                                    path = newPath
+                                    parentPath = newPath.getParentPath()
+                                }
+                            } else {
+                                mIgnoredPaths.add(currPath)
+                                gotMedia(mMediaFiles)
+                            }
+                            if (!isFinishing) refreshViewPager()
+                        }
+                    }
+                }
             }
         }
     }
@@ -1212,67 +1239,36 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
 
         val fileDirItem = currentMedium.toFileDirItem()
-        if (config.useRecycleBin && !skipRecycleBin && !getCurrentMedium()!!.getIsInRecycleBin()) {
-            checkManageMediaOrHandleSAFDialogSdk30(fileDirItem.path) {
-                if (!it) {
-                    return@checkManageMediaOrHandleSAFDialogSdk30
-                }
-
-                mIgnoredPaths.add(fileDirItem.path)
-                val media = mMediaFiles.filter { !mIgnoredPaths.contains(it.path) } as ArrayList<Medium>
-                if (media.isNotEmpty()) {
+        val recycle = config.useRecycleBin && !skipRecycleBin && !currentMedium.getIsInRecycleBin()
+        checkManageMediaOrHandleSAFDialogSdk30(path) { allowed ->
+            if (!allowed) return@checkManageMediaOrHandleSAFDialogSdk30
+            fun removeOriginal() {
+                tryDeleteFileDirItem(fileDirItem, false, !recycle) { deleted ->
                     runOnUiThread {
-                        refreshUI(media)
-                    }
-                }
-
-                if (media.size == 1) {
-                    onPageSelected(0)
-                }
-
-                movePathsInRecycleBin(arrayListOf(path)) {
-                    if (it) {
-                        tryDeleteFileDirItem(fileDirItem, false, false) {
-                            mIgnoredPaths.remove(fileDirItem.path)
-                            if (media.isEmpty()) {
-                                deleteDirectoryIfEmpty()
-                                finish()
-                            }
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (!deleted) {
+                            toast(org.fossify.commons.R.string.unknown_error_occurred)
+                            return@runOnUiThread
                         }
-                    } else {
-                        toast(org.fossify.commons.R.string.unknown_error_occurred)
+                        pendingRefresh = null
+                        mIgnoredPaths.add(path)
+                        val remaining = mMediaFiles.filterTo(ArrayList()) { it.path !in mIgnoredPaths }
+                        if (remaining.isNotEmpty()) {
+                            refreshUI(remaining)
+                        } else {
+                            // The initial snapshot may only contain the first grid page.
+                            refreshViewPager()
+                        }
                     }
                 }
             }
-        } else {
-            handleDeletion(fileDirItem)
-        }
-    }
 
-    private fun handleDeletion(fileDirItem: FileDirItem) {
-        checkManageMediaOrHandleSAFDialogSdk30(fileDirItem.path) {
-            if (!it) {
-                return@checkManageMediaOrHandleSAFDialogSdk30
-            }
-
-            mIgnoredPaths.add(fileDirItem.path)
-            val media = mMediaFiles.filter { !mIgnoredPaths.contains(it.path) } as ArrayList<Medium>
-            if (media.isNotEmpty()) {
-                runOnUiThread {
-                    refreshUI(media)
+            if (recycle) {
+                movePathsInRecycleBin(arrayListOf(path)) { copied ->
+                    if (copied) removeOriginal() else toast(org.fossify.commons.R.string.unknown_error_occurred)
                 }
-            }
-
-            if (media.size == 1) {
-                onPageSelected(0)
-            }
-
-            tryDeleteFileDirItem(fileDirItem, false, true) {
-                mIgnoredPaths.remove(fileDirItem.path)
-                if (media.isEmpty()) {
-                    deleteDirectoryIfEmpty()
-                    finish()
-                }
+            } else {
+                removeOriginal()
             }
         }
     }
@@ -1303,7 +1299,8 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
 
         RenameItemDialog(this, oldPath) {
-            getCurrentMedia().getOrNull(mPos)?.apply {
+            cancelRefresh()
+            mMediaFiles.firstOrNull { medium -> medium.path == oldPath }?.apply {
                 path = it
                 name = it.getFilenameFromPath()
             }
@@ -1311,21 +1308,37 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             if (mFavoritePaths.remove(oldPath)) mFavoritePaths.add(it)
             ensureBackgroundThread {
                 updateDBMediaPath(oldPath, it)
+                runOnUiThread { if (!isFinishing && !isDestroyed) refreshViewPager() }
             }
             updateActionbarTitle()
         }
     }
 
+    override fun onMediaChanged() {
+        if (mDirectory.isNotEmpty() && !mIsSlideshowActive) refreshViewPager()
+    }
+
+    private fun cancelRefresh() {
+        refreshTask?.stopFetching()
+        refreshTask = null
+        pendingRefresh = null
+    }
+
     private fun refreshViewPager() {
-        val isRandomSorting = config.getFolderSorting(mDirectory) and SORT_BY_RANDOM != 0
-        if (!isRandomSorting || isExternalIntent()) {
-            GetMediaAsynctask(applicationContext, mDirectory, isPickImage = false, isPickVideo = false, showAll = mShowAll) {
-                // A late initial scan must not replace the slideshow's filtered or shuffled playlist.
-                if (!isFinishing && !isDestroyed && !mAreSlideShowMediaVisible && !mRandomSlideshowStopped) {
-                    gotMedia(it)
-                }
-            }.execute()
+        cancelRefresh()
+        val sorting = config.getFolderSorting(if (mShowAll) SHOW_ALL else mDirectory)
+        if (sorting and SORT_BY_RANDOM != 0 && !isExternalIntent() && mMediaFiles.size > 1) return
+        lateinit var task: GetMediaAsynctask
+        task = GetMediaAsynctask(applicationContext, mDirectory, showAll = mShowAll) { items ->
+            if (isFinishing || isDestroyed || refreshTask !== task) return@GetMediaAsynctask
+            refreshTask = null
+            if (task.failed) return@GetMediaAsynctask
+            if (!mAreSlideShowMediaVisible && !mRandomSlideshowStopped) {
+                if (pagerMoving) pendingRefresh = items else gotMedia(items)
+            }
         }
+        refreshTask = task
+        task.execute()
     }
 
     private fun gotMedia(thumbnailItems: List<ThumbnailItem>) {
@@ -1333,7 +1346,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             (item as? Medium)?.takeUnless { it.path in mIgnoredPaths }
         }
 
-        if (isDirEmpty(media) || media.hashCode() == mPrevHashcode) {
+        if (isDirEmpty(media) || !forceRefresh && mPos >= 0 && media == mMediaFiles) {
             return
         }
 
@@ -1354,8 +1367,12 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         } else {
             null
         }
-        mPos = viewerPosition(media, currentPath ?: mPath, mPos, portraitNames)
-        mPrevHashcode = media.hashCode()
+        mPos = if (currentPath == null) {
+            viewerPosition(media, mPath, mPos, portraitNames)
+        } else {
+            refreshedPosition(mMediaFiles, mPos, media)
+        }
+        forceRefresh = false
         mMediaFiles = media
 
         updateActionbarTitle()
@@ -1517,8 +1534,16 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     override fun onPageScrollStateChanged(state: Int) {
-        if (state == ViewPager.SCROLL_STATE_IDLE && getCurrentMedium() != null) {
+        pagerMoving = state != ViewPager.SCROLL_STATE_IDLE
+        if (!pagerMoving && getCurrentMedium() != null) {
             checkOrientation()
+            binding.viewPager.post {
+                if (!pagerMoving && !isDestroyed && !isFinishing && !mAreSlideShowMediaVisible && !mRandomSlideshowStopped) {
+                    val items = pendingRefresh ?: return@post
+                    pendingRefresh = null
+                    gotMedia(items)
+                }
+            }
         }
     }
 

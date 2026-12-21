@@ -39,6 +39,36 @@ class GalleryRefreshTest {
     }
 
     @Test
+    fun deletedPhotoUsesOldNeighbourEvenWithConcurrentReordering() {
+        val before = listOf(photo("a"), photo("b"), photo("c"), photo("d"))
+        val after = listOf(photo("d"), photo("B"), photo("a"))
+        assertEquals(0, refreshedPosition(before, 1, after))
+        assertEquals(2, refreshedPosition(before, 3, listOf(photo("new"), photo("b"), photo("c"))))
+        assertEquals(-1, refreshedPosition(before, 2, emptyList()))
+    }
+
+    @Test
+    fun indexResetCannotRedirectViewerToReusedIds() {
+        val before = listOf(photo("a").apply { id = 1L }, photo("b").apply { id = 2L })
+        val after = listOf(photo("b").apply { id = 1L }, photo("a").apply { id = 2L })
+        assertEquals(0, refreshedPosition(before, 1, after))
+        assertEquals(1, refreshedPosition(before, 1, listOf(photo("a"), photo("new")), "/pictures/new"))
+    }
+
+    @Test
+    fun launchesCannotShareMutableMediaOrConsumeAnUnrelatedTicket() {
+        val grid = photo("a")
+        val ticket = ViewerHandoff.prepare(listOf(ThumbnailSection("today"), grid))
+        assertEquals(null, ViewerHandoff.take("wrong"))
+        grid.path = "edited"
+        val viewer = ViewerHandoff.take(ticket)!!
+        assertEquals("/pictures/a", viewer.single().path)
+        viewer.first().name = "renamed"
+        assertEquals("a", grid.name)
+        assertEquals(null, ViewerHandoff.take(ticket))
+    }
+
+    @Test
     fun portraitAndCaseSensitiveNamesResolveCorrectly() {
         val media = listOf(photo("a"), photo("A"), photo("cover"))
         assertEquals(1, viewerPosition(media, "/pictures/A", 0))

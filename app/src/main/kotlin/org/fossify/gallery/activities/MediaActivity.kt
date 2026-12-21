@@ -107,6 +107,7 @@ import org.fossify.gallery.helpers.SKIP_AUTHENTICATION
 import org.fossify.gallery.helpers.SLIDESHOW_START_ON_ENTER
 import org.fossify.gallery.helpers.VIDEO_PLAYER_APP
 import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
+import org.fossify.gallery.helpers.ViewerHandoff
 import org.fossify.gallery.index.Diagnostics
 import org.fossify.gallery.index.MEDIA_PAGE_SIZE
 import org.fossify.gallery.index.MediaPages
@@ -155,9 +156,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     private val binding by viewBinding(ActivityMediaBinding::inflate)
 
-    companion object {
-        var mMedia = ArrayList<ThumbnailItem>()
-    }
+    private var mMedia = ArrayList<ThumbnailItem>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -412,17 +411,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun startSlideshow() = withCompleteMedia { launchSlideshow() }
 
     private fun launchSlideshow() {
-        if (mMedia.isNotEmpty()) {
-            hideKeyboard()
-            Intent(this, ViewPagerActivity::class.java).apply {
-                val item = mMedia.firstOrNull { it is Medium } as? Medium ?: return
-                putExtra(SKIP_AUTHENTICATION, shouldSkipAuthentication())
-                putExtra(PATH, item.path)
-                putExtra(SHOW_ALL, mShowAll)
-                putExtra(SLIDESHOW_START_ON_ENTER, true)
-                startActivity(this)
-            }
-        }
+        val first = mMedia.firstOrNull { it is Medium } as? Medium ?: return
+        hideKeyboard()
+        openInViewPager(first.path, slideshow = true)
     }
 
     private fun updateMenuColors() {
@@ -1139,7 +1130,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun openInViewPager(path: String) {
+    private fun openInViewPager(path: String, slideshow: Boolean = false) {
         Intent(this, ViewPagerActivity::class.java).apply {
             putExtra(SKIP_AUTHENTICATION, shouldSkipAuthentication())
             putExtra(PATH, path)
@@ -1147,6 +1138,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             putExtra(SHOW_FAVORITES, mPath == FAVORITES)
             putExtra(SHOW_RECYCLE_BIN, mPath == RECYCLE_BIN)
             putExtra(IS_FROM_GALLERY, true)
+            putExtra(SLIDESHOW_START_ON_ENTER, slideshow)
+            putExtra(ViewerHandoff.EXTRA, ViewerHandoff.prepare(mMedia))
             startActivity(this)
         }
     }
@@ -1165,6 +1158,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun gotMedia(media: ArrayList<ThumbnailItem>, isFromCache: Boolean, indexed: Boolean = false, request: Long) {
         runOnUiThread {
             if (request != mediaRequest || isDestroyed) return@runOnUiThread
+            val layout = binding.mediaGrid.layoutManager as? GridLayoutManager
+            val first = layout?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+            val anchor = if (first > 0 && mLastSearchedText.isEmpty() && getMediaAdapter() != null) {
+                (first until mMedia.size).firstOrNull { mMedia[it] is Medium }
+            } else null
+            val path = anchor?.let { (mMedia[it] as Medium).path }
+            val offset = if (anchor != null && layout != null) layout.findViewByPosition(anchor)?.let {
+                if (layout.orientation == RecyclerView.HORIZONTAL) layout.getDecoratedLeft(it) - layout.paddingLeft
+                else layout.getDecoratedTop(it) - layout.paddingTop
+            } else null
+
             mMedia = media
             binding.loadingIndicator.hide()
             binding.mediaRefreshLayout.isRefreshing = false
@@ -1176,6 +1180,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             }
             binding.mediaFastscroller.beVisibleIf(binding.mediaEmptyTextPlaceholder.isGone())
             setupAdapter()
+            if (offset != null && path != null) {
+                val position = media.indexOfFirst { it is Medium && it.path == path }
+                if (position >= 0 && position != anchor) layout?.scrollToPositionWithOffset(position, offset)
+            }
             if (mPath == FAVORITES) Diagnostics.event("favorites display request=$request preview=$isFromCache items=${media.size}")
         }
 
