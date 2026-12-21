@@ -10,7 +10,9 @@ import android.provider.MediaStore
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.FAVORITES
 import org.fossify.commons.helpers.SORT_BY_DATE_TAKEN
+import org.fossify.commons.helpers.SORT_BY_DATE_MODIFIED
 import org.fossify.commons.helpers.SORT_DESCENDING
+import org.fossify.commons.helpers.SORT_BY_RANDOM
 import org.fossify.commons.helpers.isRPlus
 import org.fossify.gallery.extensions.*
 import org.fossify.gallery.helpers.*
@@ -209,32 +211,107 @@ internal class LibraryIndex private constructor(private val app: Context) {
         }
     }
 
-    fun openPages(path: String): MediaPages? = connections.read {
+    fun openPages(path: String, all: Boolean, cancelled: () -> Boolean): MediaPages? = connections.read {
+        val key = if (all) SHOW_ALL else path
+        val favorites = path == FAVORITES
         val config = app.config
-        val sorting = config.getFolderSorting(path)
-        if (sorting and SORT_BY_DATE_TAKEN == 0 || sorting and SORT_DESCENDING != 0 ||
-            config.getFolderGrouping(path) and GROUP_BY_NONE == 0 && !config.scrollHorizontally ||
-            !app.canReadIndex() || resetting || app.isPathOnOTG(path)) return null
+        val sorting = config.getFolderSorting(key)
+        val grouping = config.getFolderGrouping(key).let {
+            if (config.scrollHorizontally || it and GROUP_BY_NONE != 0) GROUP_BY_NONE else it
+        }
+        if (sorting and SORT_BY_RANDOM != 0 || !app.canReadIndex() || resetting || path == RECYCLE_BIN ||
+            favorites && (!app.directFiles() || config.fileLoadingPriority == PRIORITY_VALIDITY)) return null
         val source = dao
         val state = source.state() ?: return null
-        val album = source.album(path) ?: return null
         val scope = app.indexScope()
-        if (state.status != "ready" || state.scope != scope || album.scope != scope || album.stamp <= 0) return null
-        TakenPages(path) { query ->
-            connections.read page@{
-                val direct = app.directFiles()
-                val generation = app.mediaGeneration()
-                if (resetting || !app.canReadIndex() || dao !== source || path in pending || source.state() != state ||
-                    app.indexScope() != scope || (!direct && generation.isEmpty()) || generation != state.generation ||
-                    direct && (!File(path).canRead() || File(path).lastModified() != album.stamp) ||
-                    !path.shouldFolderBeVisible(if (config.temporarilyShowExcluded) hashSetOf() else config.excludedFolders,
-                        config.includedFolders, config.shouldShowHidden, hashMapOf()) { _, _ -> }) return@page null
-                val rows = source.page(query)
-                if (source.state() != state || source.album(path)?.stamp != album.stamp) return@page null
-                val favorites = app.favoritesDB.favoritesIn(rows.map { it.medium.path }).toHashSet()
-                rows.onEach { it.medium.isFavorite = it.medium.path in favorites }
-            }
+        val direct = app.directFiles()
+        val single = !all && !favorites
+        if (state.status != "ready" || state.scope != scope || state.completed == 0L) return null
+
+        fun valid(): Boolean {
+            if (cancelled() || resetting || !app.canReadIndex() || dao !== source || source.state() != state ||
+                app.indexScope() != scope) return false
+            val generation = app.mediaGeneration()
+            return (direct || generation.isNotEmpty()) && generation == state.generation
         }
+
+        if (!valid()) return null
+        val albums = if (single) listOf(source.album(path) ?: return null) else source.albums()
+        val stamps = HashMap<String, Long>()
+        val excluded = if (config.temporarilyShowExcluded) hashSetOf() else config.excludedFolders
+        val included = config.includedFolders
+        val showHidden = config.shouldShowHidden
+        fun visible(folder: String, hidden: HashMap<String, Boolean>): Boolean =
+            (single || !config.isFolderProtected(folder)) &&
+                folder.shouldFolderBeVisible(excluded, included, showHidden, hidden) { k, v -> hidden[k] = v }
+
+        fun reusable(folder: String, stamp: Long): Boolean {
+            if (folder in pending || app.isPathOnOTG(folder) || stamp <= 0) return false
+            val dir = File(folder)
+            return !direct || dir.canRead() && dir.lastModified() == stamp
+        }
+
+        val hidden = hashMapOf<String, Boolean>()
+        for (album in albums) {
+            if (cancelled()) return null
+            if (!favorites && !visible(album.folder, hidden)) continue
+            if (album.scope != scope || !favorites && !reusable(album.folder, album.stamp)) {
+                if (favorites) continue
+                return null
+            }
+            stamps[album.folder] = album.stamp
+        }
+        if (stamps.isEmpty()) return null
+
+        // Validate each folder represented by this page, including ancestors whose
+        // .nomedia status can change without affecting the leaf timestamp.
+        fun readPage(query: () -> List<FileRow>): List<FileRow>? = connections.read page@{
+            if (!valid()) return@page null
+            val rows = query()
+            val cache = hashMapOf<String, Boolean>()
+            for (folder in rows.mapTo(hashSetOf()) { it.folder }) {
+                if (!visible(folder, cache) || !reusable(folder, stamps[folder] ?: return@page null)) return@page null
+            }
+            if (source.state() != state || resetting || cancelled()) return@page null
+            val paths = app.favoritesDB.favoritesIn(rows.map { it.medium.path }).toHashSet()
+            if (favorites && rows.any { it.medium.path !in paths || !showHidden && it.medium.isHidden() }) return@page null
+            rows.onEach { it.medium.isFavorite = it.medium.path in paths }
+        }
+
+        if (single && grouping == GROUP_BY_NONE) {
+            val descending = sorting and SORT_DESCENDING != 0
+            val dates = when {
+                sorting and SORT_BY_DATE_TAKEN != 0 -> if (descending) DateOrder.TAKEN_DESC else DateOrder.TAKEN
+                sorting and SORT_BY_DATE_MODIFIED != 0 -> if (descending) DateOrder.MODIFIED_DESC else DateOrder.MODIFIED
+                else -> null
+            }
+            if (dates != null) return DatePages(path, dates) { query -> readPage { source.page(query) } }
+        }
+
+        val order = GridOrder(sorting, grouping)
+        val projection = arrayListOf<OrderRow>()
+        val paths = if (favorites) app.favoritesDB.getAllFavoritePaths() else albums.map { it.folder }.filter { it in stamps }
+        val checked = hashSetOf<String>()
+        for (batch in paths.asSequence().chunked(400)) {
+            if (cancelled() || resetting) return null
+            val rows = source.orderRows(order.query(batch, favorites))
+            if (favorites) {
+                // For partial hits keep the existing preview and offline-file verification.
+                if (rows.size != batch.size) return null
+                for (row in rows) {
+                    val file = File(row.favoritePath ?: return null)
+                    val folder = file.parent ?: return null
+                    if (!showHidden && file.name.startsWith('.')) return null
+                    if (checked.add(folder) && (!visible(folder, hidden) ||
+                            !reusable(folder, stamps[folder] ?: return null))) return null
+                }
+            }
+            projection.addAll(rows)
+        }
+        if (projection.isEmpty() || cancelled()) return null
+        val sequence = order.arrange(projection)
+        val title = MediaFetcher(app).sectionTitle(grouping)
+        OrderedPages(sequence, title) { ids -> readPage { source.pageByKeys(ids) } }
     }
 
     // An empty result and an index miss have different meanings. Never serve another permission scope.
@@ -269,7 +346,7 @@ internal class LibraryIndex private constructor(private val app: Context) {
         val showHidden = config.shouldShowHidden
         val visible = ArrayList<String>()
         for (album in albums) {
-            if (all && !album.folder.shouldFolderBeVisible(excluded, included, showHidden, hidden) { key, value ->
+            if (!album.folder.shouldFolderBeVisible(excluded, included, showHidden, hidden) { key, value ->
                     hidden[key] = value
                 }) continue
             visible.add(album.folder)

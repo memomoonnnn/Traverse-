@@ -23,29 +23,53 @@ internal fun MediaPages.readAtLeast(count: Int, cancelled: () -> Boolean): Media
     return null
 }
 
-// fileKey is the SQLite rowid suffix of the (folder, date_taken) index. Never
-// resume this cursor on a different database or after a scan checkpoint changes.
-internal class TakenPages(
+// A stable sort on the previous (date_taken, fileKey) input keeps those ties
+// ascending even when the primary field is descending. Bind values, never paths in SQL.
+internal enum class DateOrder(val first: String, val next: String) {
+    TAKEN(
+        "SELECT * FROM files WHERE folder = ? ORDER BY date_taken, fileKey LIMIT ?",
+        "SELECT * FROM files WHERE folder = ? AND (date_taken, fileKey) > (?, ?) ORDER BY date_taken, fileKey LIMIT ?"
+    ),
+    TAKEN_DESC(
+        "SELECT * FROM files WHERE folder = ? ORDER BY date_taken DESC, fileKey LIMIT ?",
+        "SELECT * FROM files WHERE folder = ? AND date_taken <= ? AND (date_taken < ? OR fileKey > ?) ORDER BY date_taken DESC, fileKey LIMIT ?"
+    ),
+    MODIFIED(
+        "SELECT * FROM files WHERE folder = ? ORDER BY last_modified, date_taken, fileKey LIMIT ?",
+        "SELECT * FROM files WHERE folder = ? AND (last_modified, date_taken, fileKey) > (?, ?, ?) ORDER BY last_modified, date_taken, fileKey LIMIT ?"
+    ),
+    MODIFIED_DESC(
+        "SELECT * FROM files WHERE folder = ? ORDER BY last_modified DESC, date_taken, fileKey LIMIT ?",
+        "SELECT * FROM files WHERE folder = ? AND last_modified <= ? AND (last_modified < ? OR (date_taken, fileKey) > (?, ?)) ORDER BY last_modified DESC, date_taken, fileKey LIMIT ?"
+    )
+}
+
+// Never resume this cursor on a different database or after a scan checkpoint changes.
+internal class DatePages(
     private val folder: String,
+    private val order: DateOrder,
     private val query: (SimpleSQLiteQuery) -> List<FileRow>?
 ) : MediaPages {
-    private data class Cursor(val taken: Long, val fileKey: Long)
-    private var last: Cursor? = null
+    private var statement = SimpleSQLiteQuery(order.first, arrayOf(folder, MEDIA_PAGE_SIZE + 1))
 
     override fun next(): MediaPage? {
-        val limit = MEDIA_PAGE_SIZE + 1
-        val after = last
-        val statement = if (after == null) {
-            SimpleSQLiteQuery("SELECT * FROM files WHERE folder = ? ORDER BY date_taken, fileKey LIMIT ?", arrayOf(folder, limit))
-        } else {
-            SimpleSQLiteQuery(
-                "SELECT * FROM files WHERE folder = ? AND (date_taken, fileKey) > (?, ?) ORDER BY date_taken, fileKey LIMIT ?",
-                arrayOf(folder, after.taken, after.fileKey, limit)
-            )
-        }
         val rows = query(statement) ?: return null
         val shown = rows.take(MEDIA_PAGE_SIZE)
-        last = shown.lastOrNull()?.let { Cursor(it.medium.taken, it.fileKey) }
-        return MediaPage(shown.mapTo(ArrayList()) { it.medium }, rows.size > shown.size)
+        val more = rows.size > shown.size
+        if (more) {
+            val last = shown.last()
+            val modified = last.medium.modified
+            val taken = last.medium.taken
+            val id = last.fileKey
+            val limit = MEDIA_PAGE_SIZE + 1
+            val args = when (order) {
+                DateOrder.TAKEN -> arrayOf(folder, taken, id, limit)
+                DateOrder.TAKEN_DESC -> arrayOf(folder, taken, taken, id, limit)
+                DateOrder.MODIFIED -> arrayOf(folder, modified, taken, id, limit)
+                DateOrder.MODIFIED_DESC -> arrayOf(folder, modified, modified, taken, id, limit)
+            }
+            statement = SimpleSQLiteQuery(order.next, args)
+        }
+        return MediaPage(shown.mapTo(ArrayList()) { it.medium }, more)
     }
 }

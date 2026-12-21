@@ -95,6 +95,12 @@ abstract class IndexDao {
     abstract fun folderDates(): List<FolderDates>
 
     @RawQuery
+    abstract fun orderRows(query: androidx.sqlite.db.SupportSQLiteQuery): List<OrderRow>
+
+    @Query("SELECT * FROM files WHERE fileKey IN (:keys)")
+    abstract fun pageByKeys(keys: List<Long>): List<FileRow>
+
+    @RawQuery
     abstract fun page(query: androidx.sqlite.db.SupportSQLiteQuery): List<FileRow>
 
     @Query("SELECT * FROM files WHERE folder = :folder")

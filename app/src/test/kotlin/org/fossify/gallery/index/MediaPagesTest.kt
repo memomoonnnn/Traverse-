@@ -11,7 +11,7 @@ class MediaPagesTest {
             FileRow(it.toLong(), "/a", Medium().apply { path = "/a/$it"; taken = 42L })
         }
         var reads = 0
-        val pages = TakenPages("/a") { query ->
+        val pages = DatePages("/a", DateOrder.TAKEN) { query ->
             if (reads++ == 0) {
                 assertEquals(2, query.argCount)
                 rows.take(MEDIA_PAGE_SIZE + 1)

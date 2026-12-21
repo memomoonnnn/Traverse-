@@ -907,29 +907,10 @@ class MediaFetcher(val context: Context) {
             mediumGroups[key]!!.add(it)
         }
 
-        val sortDescending = currentGrouping and GROUP_DESCENDING != 0
-        val sorted = if (currentGrouping and GROUP_BY_LAST_MODIFIED_DAILY != 0 || currentGrouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0 ||
-            currentGrouping and GROUP_BY_DATE_TAKEN_DAILY != 0 || currentGrouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0
-        ) {
-            mediumGroups.toSortedMap(if (sortDescending) compareByDescending {
-                it.toLongOrNull() ?: 0L
-            } else {
-                compareBy { it.toLongOrNull() ?: 0L }
-            })
-        } else {
-            mediumGroups.toSortedMap(if (sortDescending) compareByDescending { it } else compareBy { it })
-        }
-
-        mediumGroups.clear()
-        for ((key, value) in sorted) {
-            mediumGroups[key] = value
-        }
-
-        val today = formatDate(System.currentTimeMillis().toString(), true)
-        val yesterday = formatDate((System.currentTimeMillis() - DAY_SECONDS * 1000).toString(), true)
-        for ((key, value) in mediumGroups) {
+        val title = sectionTitle(currentGrouping)
+        for ((key, value) in mediumGroups.toSortedMap(groupComparator(currentGrouping))) {
             var currentGridPosition = 0
-            val sectionKey = getFormattedKey(key, currentGrouping, today, yesterday, value.size)
+            val sectionKey = title(key, value.size)
             thumbnailItems.add(ThumbnailSection(sectionKey))
 
             value.forEach {
@@ -940,6 +921,12 @@ class MediaFetcher(val context: Context) {
         }
 
         return thumbnailItems
+    }
+
+    internal fun sectionTitle(grouping: Int): (String, Int) -> String {
+        val today = formatDate(System.currentTimeMillis().toString(), true)
+        val yesterday = formatDate((System.currentTimeMillis() - DAY_SECONDS * 1000).toString(), true)
+        return { key, count -> getFormattedKey(key, grouping, today, yesterday, count) }
     }
 
     private fun getFormattedKey(key: String, grouping: Int, today: String, yesterday: String, count: Int): String {
@@ -998,4 +985,11 @@ class MediaFetcher(val context: Context) {
         }
         return context.getString(stringId)
     }
+}
+
+internal fun groupComparator(grouping: Int): Comparator<String> {
+    val dates = GROUP_BY_LAST_MODIFIED_DAILY or GROUP_BY_LAST_MODIFIED_MONTHLY or
+        GROUP_BY_DATE_TAKEN_DAILY or GROUP_BY_DATE_TAKEN_MONTHLY
+    val order = if (grouping and dates != 0) compareBy<String> { it.toLongOrNull() ?: 0L } else naturalOrder<String>()
+    return if (grouping and GROUP_DESCENDING != 0) order.reversed() else order
 }

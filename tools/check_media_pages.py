@@ -8,7 +8,26 @@ import tracemalloc
 
 SOURCE = (Path(__file__).resolve().parents[1] / "app/src/main/kotlin/org/fossify/gallery/index/MediaPages.kt").read_text()
 PAGE = int(re.search(r"MEDIA_PAGE_SIZE = (\d+)", SOURCE)[1])
-FIRST, NEXT = re.findall(r'"(SELECT \* FROM files WHERE folder = .*?LIMIT [?])"', SOURCE)
+QUERIES = re.findall(r'"(SELECT \* FROM files WHERE folder = .*?LIMIT [?])"', SOURCE)
+
+
+FIRST, NEXT = QUERIES[:2]
+
+
+def check_date_orders(db, original):
+    for mode, (first, next_page) in enumerate(zip(QUERIES[::2], QUERIES[1::2])):
+        expected = sorted(original, key=lambda row: row[7 if mode < 2 else 6], reverse=mode % 2 == 1)
+        rows = db.execute(first, ("/a", PAGE + 1)).fetchall()
+        offset = 0
+        while rows:
+            rows = rows[:PAGE]
+            assert rows == expected[offset:offset + PAGE], (mode, offset)
+            offset += len(rows)
+            last = rows[-1]
+            key, modified, taken = last[0], last[6], last[7]
+            cursor = [(taken, key), (taken, taken, key), (modified, taken, key), (modified, modified, taken, key)][mode]
+            rows = db.execute(next_page, ("/a", *cursor, PAGE + 1)).fetchall()
+        assert offset == len(original)
 
 
 def measure(read):
@@ -48,6 +67,9 @@ def check(count):
             print(plan)
             assert "by_taken" in str(plan) and "TEMP" not in str(plan)
     expected, legacy = measure(lambda: sorted(db.execute("SELECT * FROM files WHERE folder IN (?)", ("/a",)), key=lambda r: r[7]))
+    if count == 10000:
+        assert len(QUERIES) == 8
+        check_date_orders(db, expected)
     rows, first = measure(lambda: db.execute(FIRST, ("/a", PAGE + 1)).fetchall())
     print(count, "legacy", legacy, "first", first, flush=True)
     offset = 0

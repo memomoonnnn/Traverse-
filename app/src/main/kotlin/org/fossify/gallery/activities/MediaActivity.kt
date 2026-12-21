@@ -110,6 +110,7 @@ import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
 import org.fossify.gallery.index.Diagnostics
 import org.fossify.gallery.index.MEDIA_PAGE_SIZE
 import org.fossify.gallery.index.MediaPages
+import org.fossify.gallery.index.ScanTrigger
 import org.fossify.gallery.index.libraryIndex
 import org.fossify.gallery.index.readAtLeast
 import org.fossify.gallery.interfaces.MediaOperationsListener
@@ -258,7 +259,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         binding.mediaEmptyTextPlaceholder2.bringToFront()
 
         // do not refresh Random sorted files after opening a fullscreen image and going Back
-        val isRandomSorting = config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0
+        val isRandomSorting = config.getFolderSorting(if (mShowAll) SHOW_ALL else mPath) and SORT_BY_RANDOM != 0
         if (mMedia.isEmpty() || !isRandomSorting || (isRandomSorting && !mWasFullscreenViewOpen)) {
             if (shouldSkipAuthentication()) {
                 tryLoadGallery()
@@ -571,7 +572,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     override fun onMediaChanged() {
-        if (config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0) return
+        if (config.getFolderSorting(if (mShowAll) SHOW_ALL else mPath) and SORT_BY_RANDOM != 0) return
         if (!mShowAll) libraryIndex.changed(mPath)
         getMedia(fromNotification = true)
     }
@@ -684,20 +685,24 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         pages = null
         readingPage = false
         whenComplete = null
-        if (!manual && !fromNotification && !mShowAll && mPath != FAVORITES && mPath != RECYCLE_BIN &&
+        if (!manual && !fromNotification && mPath != RECYCLE_BIN &&
             !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent && mLastSearchedText.isEmpty()) {
             val start = SystemClock.elapsedRealtime()
             val minimum = if (initial) MEDIA_PAGE_SIZE else maxOf(MEDIA_PAGE_SIZE, mMedia.size)
             ensureBackgroundThread {
                 val result = runCatching {
-                    val source = libraryIndex.openPages(mPath) ?: return@runCatching null
+                    val cancelled = { mediaRequest != request }
+                    if (mShowAll && !libraryIndex.sync(MediaFetcher(applicationContext), ScanTrigger.ALL_MEDIA, cancelled)) {
+                        return@runCatching null
+                    }
+                    val source = libraryIndex.openPages(mPath, mShowAll, cancelled) ?: return@runCatching null
                     val first = source.readAtLeast(minimum) { mediaRequest != request } ?: return@runCatching null
                     source to first
                 }.onFailure { Diagnostics.event("grid page fallback", it) }.getOrNull()
                 runOnUiThread {
                     if (request != mediaRequest || isDestroyed) return@runOnUiThread
                     if (result == null || result.second.items.isEmpty() || mLastSearchedText.isNotEmpty()) {
-                        loadUnpaged(request, initial, fromNotification, manual)
+                        loadUnpaged(request, initial, fromNotification, manual, synced = mShowAll)
                     } else {
                         val (source, first) = result
                         pages = source.takeIf { first.more }
@@ -789,9 +794,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun loadUnpaged(request: Long, initial: Boolean, fromNotification: Boolean, manual: Boolean) {
+    private fun loadUnpaged(request: Long, initial: Boolean, fromNotification: Boolean, manual: Boolean, synced: Boolean = false) {
         if (!initial || mPath == FAVORITES) {
-            startAsyncTask(request, fromNotification, manual)
+            startAsyncTask(request, fromNotification, manual, synced)
         } else {
             getCachedMedia(
                 mPath,
@@ -806,12 +811,12 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 } else {
                     gotMedia(it, true, request = request)
                 }
-                runOnUiThread { if (request == mediaRequest) startAsyncTask(request, fromNotification, manual) }
+                runOnUiThread { if (request == mediaRequest) startAsyncTask(request, fromNotification, manual, synced) }
             }
         }
     }
 
-    private fun startAsyncTask(request: Long, fromNotification: Boolean, manual: Boolean) {
+    private fun startAsyncTask(request: Long, fromNotification: Boolean, manual: Boolean, synced: Boolean = false) {
         mCurrAsyncTask?.stopFetching()
         mCurrAsyncTask = GetMediaAsynctask(
             context = applicationContext,
@@ -819,7 +824,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             isPickImage = mIsGetImageIntent && !mIsGetVideoIntent,
             isPickVideo = mIsGetVideoIntent && !mIsGetImageIntent,
             showAll = mShowAll,
-            refreshIndex = true,
+            refreshIndex = !synced,
             fromNotification = fromNotification,
             manual = manual
         ) {
