@@ -105,6 +105,7 @@ import org.fossify.gallery.helpers.SHOW_RECYCLE_BIN
 import org.fossify.gallery.helpers.SHOW_TEMP_HIDDEN_DURATION
 import org.fossify.gallery.helpers.SKIP_AUTHENTICATION
 import org.fossify.gallery.helpers.SLIDESHOW_START_ON_ENTER
+import org.fossify.gallery.helpers.ThumbnailStats
 import org.fossify.gallery.helpers.VIDEO_PLAYER_APP
 import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
 import org.fossify.gallery.helpers.ViewerHandoff
@@ -137,6 +138,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     @Volatile private var mediaRequest = 0L
     private var pages: MediaPages? = null
     private var readingPage = false
+    private var thumbnailStats: ThumbnailStats? = null
     private var whenComplete: (() -> Unit)? = null
     private var pendingNotification = false
     private var pendingPull = false
@@ -182,8 +184,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         binding.mediaGrid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) = loadNearEnd()
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                loadNearEnd()
+                getMediaAdapter()?.preload(recyclerView, dx, dy)
+            }
         })
+        binding.mediaGrid.addOnLayoutChangeListener { grid, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                getMediaAdapter()?.clearPreloads()
+                grid.post { if (!isDestroyed) getMediaAdapter()?.preload(binding.mediaGrid) }
+            }
+        }
         setupOptionsMenu()
         refreshMenuItems()
         storeStateVariables()
@@ -206,6 +217,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onResume() {
         super.onResume()
+        thumbnailStats = ThumbnailStats().also { it.start(window) }
+        getMediaAdapter()?.stats = thumbnailStats
         updateMenuColors()
         if (mStoredAnimateGifs != config.animateGifs) {
             getMediaAdapter()?.updateAnimateGifs(config.animateGifs)
@@ -276,6 +289,12 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onPause() {
         super.onPause()
+        getMediaAdapter()?.let {
+            it.clearPreloads()
+            it.stats = null
+        }
+        thumbnailStats?.stop(window)
+        thumbnailStats = null
         if (mPath == FAVORITES && mIsGettingMedia) Diagnostics.event("favorites paused request=$mediaRequest")
         mIsGettingMedia = false
         binding.mediaRefreshLayout.isRefreshing = false
@@ -533,6 +552,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                     itemClicked(it.path)
                 }
             }.apply {
+                stats = thumbnailStats
                 loadAll = ::withCompleteMedia
                 setupZoomListener(mZoomListener)
                 binding.mediaGrid.adapter = this
@@ -1068,6 +1088,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun columnCountChanged() {
+        getMediaAdapter()?.clearPreloads()
         (binding.mediaGrid.layoutManager as MyGridLayoutManager).spanCount = config.mediaColumnCnt
         handleGridSpacing()
         refreshMenuItems()

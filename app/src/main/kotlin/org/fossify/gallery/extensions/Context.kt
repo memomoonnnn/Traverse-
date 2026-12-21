@@ -18,6 +18,7 @@ import android.provider.MediaStore.Images
 import android.widget.ImageView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.Priority
+import com.bumptech.glide.RequestBuilder
 import com.bumptech.glide.integration.webp.WebpBitmapFactory
 import com.bumptech.glide.integration.webp.decoder.WebpDownsampler
 import com.bumptech.glide.integration.webp.decoder.WebpDrawable
@@ -333,6 +334,7 @@ fun Context.loadImage(
     roundCorners: Int,
     signature: ObjectKey,
     skipMemoryCacheAtPaths: ArrayList<String>? = null,
+    observer: RequestListener<Drawable>? = null,
     onError: (() -> Unit)? = null
 ) {
     target.isHorizontalScrolling = horizontalScroll
@@ -353,6 +355,7 @@ fun Context.loadImage(
             signature = signature,
             skipMemoryCacheAtPaths = skipMemoryCacheAtPaths,
             animate = animateGifs,
+            observer = observer,
             tryLoadingWithPicasso = type == TYPE_IMAGES && path.isPng(),
             onError = onError
         )
@@ -402,14 +405,55 @@ fun Context.loadImageBase(
     skipMemoryCacheAtPaths: ArrayList<String>? = null,
     animate: Boolean = false,
     tryLoadingWithPicasso: Boolean = false,
+    observer: RequestListener<Drawable>? = null,
     crossFadeDuration: Int = THUMBNAIL_FADE_DURATION_MS,
     onError: (() -> Unit)? = null
 ) {
+    val builder = thumbnailRequest(path, cropThumbnails, roundCorners, signature, animate, skipMemoryCacheAtPaths?.contains(path) == true)
+        .transition(getOptionalCrossFadeTransition(crossFadeDuration))
+        .priority(Priority.NORMAL)
+
+    builder.listener(object : RequestListener<Drawable> {
+        override fun onLoadFailed(
+            e: GlideException?,
+            model: Any?,
+            targetBitmap: Target<Drawable>,
+            isFirstResource: Boolean
+        ): Boolean {
+            if (tryLoadingWithPicasso) {
+                tryLoadingWithPicasso(path, target, cropThumbnails, roundCorners, signature)
+            } else {
+                onError?.invoke()
+            }
+
+            return true
+        }
+
+        override fun onResourceReady(
+            resource: Drawable,
+            model: Any,
+            targetBitmap: Target<Drawable>,
+            dataSource: DataSource,
+            isFirstResource: Boolean,
+        ) = false
+    })
+
+    if (observer != null) builder.addListener(observer)
+    builder.into(target)
+}
+
+// Visible and speculative requests must use identical signatures, transforms,
+// dimensions and decoder options to share a cached resource.
+@SuppressLint("CheckResult")
+internal fun Context.thumbnailRequest(
+    path: String, cropThumbnails: Boolean, roundCorners: Int, signature: ObjectKey,
+    animate: Boolean, skipMemory: Boolean = false
+): RequestBuilder<Drawable> {
     val options = RequestOptions()
         .signature(signature)
-        .skipMemoryCache(skipMemoryCacheAtPaths?.contains(path) == true)
+        .skipMemoryCache(skipMemory)
+        .diskCacheStrategy(if (skipMemory) DiskCacheStrategy.NONE else DiskCacheStrategy.RESOURCE)
         .priority(Priority.LOW)
-        .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
         .format(DecodeFormat.PREFER_ARGB_8888)
 
     if (cropThumbnails) {
@@ -449,38 +493,10 @@ fun Context.loadImageBase(
     }
 
     WebpBitmapFactory.sUseSystemDecoder = false // CVE-2023-4863
-    var builder = Glide.with(applicationContext)
+    return Glide.with(applicationContext)
         .load(path)
         .apply(options)
         .set(WebpDownsampler.USE_SYSTEM_DECODER, false) // CVE-2023-4863
-        .transition(getOptionalCrossFadeTransition(crossFadeDuration))
-
-    builder = builder.listener(object : RequestListener<Drawable> {
-        override fun onLoadFailed(
-            e: GlideException?,
-            model: Any?,
-            targetBitmap: Target<Drawable>,
-            isFirstResource: Boolean
-        ): Boolean {
-            if (tryLoadingWithPicasso) {
-                tryLoadingWithPicasso(path, target, cropThumbnails, roundCorners, signature)
-            } else {
-                onError?.invoke()
-            }
-
-            return true
-        }
-
-        override fun onResourceReady(
-            resource: Drawable,
-            model: Any,
-            targetBitmap: Target<Drawable>,
-            dataSource: DataSource,
-            isFirstResource: Boolean,
-        ) = false
-    })
-
-    builder.into(target)
 }
 
 fun Context.loadSVG(

@@ -43,7 +43,7 @@ internal object Diagnostics {
 
     fun start(app: Context) {
         writer.execute { runCatching { files = DiagnosticFiles(app.noBackupFilesDir) } }
-        event("app start build=index-favorites-2 version=${BuildConfig.VERSION_NAME} sdk=${Build.VERSION.SDK_INT}")
+        event("app start build=grid-pages-3 version=${BuildConfig.VERSION_NAME} sdk=${Build.VERSION.SDK_INT}")
     }
 
     // Only pass fixed labels, counters and enums. No filenames, paths, queries or device identifiers.

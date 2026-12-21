@@ -3,6 +3,7 @@ package org.fossify.gallery.adapters
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.view.Menu
 import android.view.View
@@ -11,7 +12,12 @@ import android.widget.ImageView
 import android.widget.Toast
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.allViews
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.request.target.Target
+import com.bumptech.glide.signature.ObjectKey
+import com.squareup.picasso.Picasso
 import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.adapters.MyRecyclerViewAdapter
@@ -64,6 +70,7 @@ import org.fossify.gallery.extensions.handleMediaManagementPrompt
 import org.fossify.gallery.extensions.launchResizeImageDialog
 import org.fossify.gallery.extensions.launchResizeMultipleImagesDialog
 import org.fossify.gallery.extensions.loadImage
+import org.fossify.gallery.extensions.thumbnailRequest
 import org.fossify.gallery.extensions.openEditor
 import org.fossify.gallery.extensions.openPath
 import org.fossify.gallery.extensions.rescanFolderMedia
@@ -88,6 +95,9 @@ import org.fossify.gallery.helpers.SHOW_FAVORITES
 import org.fossify.gallery.helpers.SHOW_RECYCLE_BIN
 import org.fossify.gallery.helpers.TYPE_GIFS
 import org.fossify.gallery.helpers.TYPE_RAWS
+import org.fossify.gallery.helpers.ThumbnailKey
+import org.fossify.gallery.helpers.ThumbnailStats
+import org.fossify.gallery.helpers.thumbnailWindow
 import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
@@ -114,6 +124,15 @@ class MediaAdapter(
     private val isListViewType = viewType == VIEW_TYPE_LIST
     private var rotatedImagePaths = ArrayList<String>()
     var loadAll: (() -> Unit) -> Unit = { it() }
+    internal var stats: ThumbnailStats? = null
+    private val preloads = hashMapOf<ThumbnailKey, Target<Drawable>>()
+    private var forward = true
+    private var lastWindow: VisibleWindow? = null
+
+    private data class VisibleWindow(
+        val first: Int, val last: Int, val forward: Boolean, val span: Int, val width: Int, val height: Int, val count: Int
+    )
+
     private val hasOTGConnected = activity.hasOTGConnected()
 
     private var scrollHorizontally = config.scrollHorizontally
@@ -252,9 +271,67 @@ class MediaAdapter(
         if (!activity.isDestroyed) {
             val itemView = holder.itemView
             val tmb = itemView.allViews.firstOrNull { it.id == R.id.medium_thumbnail }
-            if (tmb != null) {
-                Glide.with(activity).clear(tmb)
+            if (tmb is ImageView) {
+                Picasso.get().cancelRequest(tmb)
+                Glide.with(activity.applicationContext).clear(tmb)
             }
+        }
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        clearPreloads()
+        super.onDetachedFromRecyclerView(recyclerView)
+    }
+
+    private fun corners() = when {
+        isListViewType -> ROUNDED_CORNERS_SMALL
+        config.fileRoundedCorners -> ROUNDED_CORNERS_BIG
+        else -> ROUNDED_CORNERS_NONE
+    }
+
+    fun clearPreloads() {
+        lastWindow = null
+        if (preloads.isEmpty()) return
+        val glide = Glide.with(activity.applicationContext)
+        preloads.values.forEach { glide.clear(it) }
+        stats?.let { it.cancelled += preloads.size }
+        preloads.clear()
+    }
+
+    internal fun preload(grid: RecyclerView, dx: Int = 0, dy: Int = 0) {
+        val observer = stats ?: return
+        val layout = grid.layoutManager as? GridLayoutManager ?: return
+        val horizontal = layout.orientation == RecyclerView.HORIZONTAL
+        val delta = if (!horizontal) dy else if (grid.layoutDirection == View.LAYOUT_DIRECTION_RTL) -dx else dx
+        if (delta != 0) forward = (delta > 0) != layout.reverseLayout
+        val first = layout.findFirstVisibleItemPosition()
+        val last = layout.findLastVisibleItemPosition()
+        val sample = (first..last).firstNotNullOfOrNull { position ->
+            layout.findViewByPosition(position)?.findViewById<ImageView>(R.id.medium_thumbnail)
+        } ?: return clearPreloads()
+        val width = sample.width - sample.paddingLeft - sample.paddingRight
+        val height = sample.height - sample.paddingTop - sample.paddingBottom
+        if (width <= 0 || height <= 0) return clearPreloads()
+
+        val window = VisibleWindow(first, last, forward, layout.spanCount, width, height, media.size)
+        if (lastWindow == window) return
+        lastWindow = window
+        val corners = corners()
+        val wanted = thumbnailWindow(media, first, last, forward, layout.spanCount)
+            .filterNot { it.modified <= 1L || it.isSVG() || it.path in rotatedImagePaths || hasOTGConnected && activity.isPathOnOTG(it.path) }
+            .associateBy { ThumbnailKey(it.getSignature(), width, height, cropThumbnails, corners, animateGifs) }
+        val obsolete = preloads.keys - wanted.keys
+        if (obsolete.isNotEmpty()) {
+            val glide = Glide.with(activity.applicationContext)
+            obsolete.forEach { key -> preloads.remove(key)?.let { glide.clear(it) } }
+            observer.cancelled += obsolete.size
+        }
+        for ((key, medium) in wanted) {
+            if (key in preloads) continue
+            preloads[key] = activity.thumbnailRequest(medium.path, key.crop, key.corners, ObjectKey(key.signature), key.animate)
+                .addListener(observer)
+                .preload(width, height)
+            observer.preloads++
         }
     }
 
@@ -416,11 +493,12 @@ class MediaAdapter(
 
     private fun handleRotate(paths: List<String>, degrees: Int) {
         var fileCnt = paths.size
+        clearPreloads()
         rotatedImagePaths.clear()
+        rotatedImagePaths.addAll(paths)
         activity.toast(org.fossify.commons.R.string.saving)
         ensureBackgroundThread {
             paths.forEach {
-                rotatedImagePaths.add(it)
                 activity.saveRotatedImageToFile(it, it, degrees, true) {
                     fileCnt--
                     if (fileCnt == 0) {
@@ -608,6 +686,7 @@ class MediaAdapter(
                     removeMedia.add(medium)
                 }
 
+                clearPreloads()
                 media.removeAll(removeMedia)
                 listener?.tryDeleteFiles(fileDirItems, skipRecycleBin)
                 listener?.updateMediaGridDecoration(media)
@@ -632,6 +711,7 @@ class MediaAdapter(
 
     fun updateMedia(newMedia: ArrayList<ThumbnailItem>) {
         if (media != newMedia) {
+            clearPreloads()
             media = ArrayList(newMedia)
             notifyDataSetChanged()
             finishActMode()
@@ -644,11 +724,13 @@ class MediaAdapter(
     }
 
     fun updateAnimateGifs(animateGifs: Boolean) {
+        clearPreloads()
         this.animateGifs = animateGifs
         notifyDataSetChanged()
     }
 
     fun updateCropThumbnails(cropThumbnails: Boolean) {
+        clearPreloads()
         this.cropThumbnails = cropThumbnails
         notifyDataSetChanged()
     }
@@ -727,11 +809,10 @@ class MediaAdapter(
                 path = path.getOTGPublicPath(root.context)
             }
 
-            val roundedCorners = when {
-                isListViewType -> ROUNDED_CORNERS_SMALL
-                config.fileRoundedCorners -> ROUNDED_CORNERS_BIG
-                else -> ROUNDED_CORNERS_NONE
-            }
+            val roundedCorners = corners()
+            // A PNG fallback is owned by Picasso, independently of Glide's target.
+            Picasso.get().cancelRequest(mediumThumbnail)
+            mediumThumbnail.scaleType = if (cropThumbnails) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
 
             mediumThumbnail.setBackgroundResource(
                 when (roundedCorners) {
@@ -751,6 +832,7 @@ class MediaAdapter(
                 roundCorners = roundedCorners,
                 signature = medium.getKey(),
                 skipMemoryCacheAtPaths = rotatedImagePaths,
+                observer = stats,
                 onError = {
                     mediumThumbnail.scaleType = ImageView.ScaleType.CENTER
                     mediumThumbnail.setImageDrawable(AppCompatResources.getDrawable(activity, R.drawable.ic_vector_warning_colored))
