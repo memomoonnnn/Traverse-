@@ -11,7 +11,6 @@ import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
 import android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Point
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
@@ -32,6 +31,7 @@ import android.widget.TextView
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -92,6 +92,8 @@ import org.fossify.gallery.helpers.SHOW_NEXT_ITEM
 import org.fossify.gallery.helpers.SHOW_PREV_ITEM
 import org.fossify.gallery.helpers.VideoGestureCallbacks
 import org.fossify.gallery.helpers.VideoGestureHelper
+import org.fossify.gallery.helpers.displayAspectRatio
+import org.fossify.gallery.helpers.fitVideo
 import org.fossify.gallery.interfaces.PlaybackSpeedListener
 import java.text.DecimalFormat
 import kotlin.math.max
@@ -123,7 +125,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
 
     private var mUri: Uri? = null
     private var mExoPlayer: ExoPlayer? = null
-    private var mVideoSize = Point(0, 0)
+    private var mVideoAspectRatio: Float? = null
     private var mTimerHandler = Handler()
     private var mPlayWhenReadyHandler = Handler()
 
@@ -436,8 +438,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                mVideoSize.x = videoSize.width
-                mVideoSize.y = videoSize.height
+                mVideoAspectRatio = videoSize.displayAspectRatio() ?: return
                 setVideoSize()
             }
 
@@ -598,36 +599,24 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun setVideoSize() {
-        val videoProportion = mVideoSize.x.toFloat() / mVideoSize.y.toFloat()
-        val display = windowManager.defaultDisplay
-        val screenWidth: Int
-        val screenHeight: Int
-
+        val aspectRatio = mVideoAspectRatio ?: return
         val realMetrics = DisplayMetrics()
-        display.getRealMetrics(realMetrics)
-        screenWidth = realMetrics.widthPixels
-        screenHeight = realMetrics.heightPixels
-
-        val screenProportion = screenWidth.toFloat() / screenHeight.toFloat()
-
-        binding.videoSurface.layoutParams.apply {
-            if (videoProportion > screenProportion) {
-                width = screenWidth
-                height = (screenWidth.toFloat() / videoProportion).toInt()
-            } else {
-                width = (videoProportion * screenHeight.toFloat()).toInt()
-                height = screenHeight
-            }
-            binding.videoSurface.layoutParams = this
+        windowManager.defaultDisplay.getRealMetrics(realMetrics)
+        val screenWidth = realMetrics.widthPixels
+        val screenHeight = realMetrics.heightPixels
+        val bounds = fitVideo(aspectRatio, screenWidth, screenHeight)
+        binding.videoSurface.updateLayoutParams {
+            width = bounds.width
+            height = bounds.height
         }
 
         val multiplier = if (screenWidth > screenHeight) 0.5 else 0.8
         mScreenWidth = (screenWidth * multiplier).toInt()
 
-        if (config.screenRotation == ROTATE_BY_ASPECT_RATIO) {
-            if (mVideoSize.x > mVideoSize.y) {
+        if (!mIsOrientationLocked && config.screenRotation == ROTATE_BY_ASPECT_RATIO) {
+            if (aspectRatio > 1f) {
                 requestedOrientation = SCREEN_ORIENTATION_LANDSCAPE
-            } else if (mVideoSize.x < mVideoSize.y) {
+            } else if (aspectRatio < 1f) {
                 requestedOrientation = SCREEN_ORIENTATION_PORTRAIT
             }
         }
