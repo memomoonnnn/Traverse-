@@ -94,9 +94,9 @@ import org.fossify.gallery.helpers.SHOW_PREV_ITEM
 import org.fossify.gallery.helpers.VideoGestureCallbacks
 import org.fossify.gallery.helpers.VideoGestureHelper
 import org.fossify.gallery.helpers.VideoScrubber
+import org.fossify.gallery.helpers.VideoSeekGesture
 import org.fossify.gallery.helpers.displayAspectRatio
 import org.fossify.gallery.helpers.fitVideo
-import org.fossify.gallery.helpers.videoSeekTarget
 import org.fossify.gallery.interfaces.PlaybackSpeedListener
 import java.text.DecimalFormat
 
@@ -120,7 +120,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private var mTouchDownX = 0f
     private var mTouchDownY = 0f
     private var mTouchDownTime = 0L
-    private var mProgressAtDown: Long? = null
+    private var seekGesture: VideoSeekGesture? = null
     private var mCloseDownThreshold = 100f
 
     private var mUri: Uri? = null
@@ -658,7 +658,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
 
     private fun fullscreenToggled(isFullScreen: Boolean) {
         // 隐藏进度条会移除监听器，此后无法再收到松手回调。
-        if (isFullScreen && scrubber.active && mProgressAtDown == null) finishScrubbing()
+        if (isFullScreen && scrubber.active && seekGesture == null) finishScrubbing()
         mIsFullscreen = isFullScreen
         if (isFullScreen) {
             hideSystemUI()
@@ -767,8 +767,10 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 mIgnoreCloseDown = false
                 mTouchDownX = event.rawX
                 mTouchDownY = event.rawY
-                mTouchDownTime = System.currentTimeMillis()
-                mProgressAtDown = mExoPlayer?.currentPosition?.takeIf { mDuration > 0 && !scrubber.active }
+                mTouchDownTime = event.eventTime
+                seekGesture = mExoPlayer?.takeIf { mDuration > 0 && !scrubber.active }?.let {
+                    VideoSeekGesture(it.currentPosition, mDuration, binding.videoSurfaceFrame.width, event.rawX, event.eventTime)
+                }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -777,19 +779,18 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
             }
 
             MotionEvent.ACTION_MOVE -> {
-                val start = mProgressAtDown ?: return
+                val gesture = seekGesture ?: return
                 val diffX = event.rawX - mTouchDownX
                 val diffY = event.rawY - mTouchDownY
-                val target = videoSeekTarget(start, mDuration, diffX, mScreenWidth) ?: return
                 if (!scrubber.active) {
                     if (Math.abs(diffX) <= mDragThreshold || Math.abs(diffX) <= Math.abs(diffY) ||
                         binding.videoSurfaceFrame.controller.state.zoom != 1f
                     ) return
                     mIgnoreCloseDown = true
-                    scrubber.begin(start)
+                    scrubber.begin(gesture.startMs)
                     if (mIsFullscreen) showScrubControls(true)
                 }
-                scrubber.move(target)
+                gesture.move(event.rawX, event.eventTime)?.let(scrubber::move)
             }
 
             MotionEvent.ACTION_CANCEL -> {
@@ -801,7 +802,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 val diffX = mTouchDownX - event.rawX
                 val diffY = mTouchDownY - event.rawY
 
-                val downGestureDuration = System.currentTimeMillis() - mTouchDownTime
+                val downGestureDuration = event.eventTime - mTouchDownTime
                 if (config.allowDownGesture && !mIgnoreCloseDown && Math.abs(diffY) > Math.abs(diffX) && diffY < -mCloseDownThreshold &&
                     downGestureDuration < MAX_CLOSE_DOWN_GESTURE_DURATION &&
                     binding.videoSurfaceFrame.controller.state.zoom == 1f
@@ -810,7 +811,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 }
 
                 mIgnoreCloseDown = false
-                val target = mProgressAtDown?.let { videoSeekTarget(it, mDuration, -diffX, mScreenWidth) }
+                val target = seekGesture?.move(event.rawX, event.eventTime)
                 finishScrubbing(target)
             }
         }
@@ -825,7 +826,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun finishScrubbing(target: Long? = null) {
-        mProgressAtDown = null
+        seekGesture = null
         if (!scrubber.active) return
         scrubber.finish(target)
         if (mIsFullscreen) showScrubControls(false)
@@ -865,7 +866,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     override fun onStartTrackingTouch(seekBar: SeekBar?) {
         val player = mExoPlayer ?: return
         if (mDuration > 0) {
-            mProgressAtDown = null
+            seekGesture = null
             scrubber.begin(player.currentPosition)
         }
     }

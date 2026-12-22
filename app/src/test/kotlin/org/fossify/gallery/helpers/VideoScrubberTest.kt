@@ -147,6 +147,26 @@ class VideoScrubberTest {
     }
 
     @Test
+    fun continuousSwipeCanSwitchFromFastScanningToFineControlAndBack() {
+        val drag = VideoSeekGesture(1_800_000, 3_600_000, 1000, 0f, 0)
+        scrubber.begin(drag.startMs)
+        fun slide(x: Float, time: Long) {
+            scrubber.move(requireNotNull(drag.move(x, time)))
+            draw(time)
+        }
+        slide(100f, 50)
+        slide(200f, 100)
+        slide(201f, 116)
+        slide(203f, 150)
+        slide(303f, 200)
+        scrubber.finish()
+        assertEquals(listOf(true, true, false, true, false), keyframes)
+        assertEquals(1_980_090L, seeks[2])
+        assertEquals(displayed.last(), seeks.last())
+        assertNull(frame)
+    }
+
+    @Test
     fun holdingStillAfterFastDragRefinesSameTargetOnceWithoutResuming() {
         scrubber.begin(0)
         scrubber.move(20_111)
