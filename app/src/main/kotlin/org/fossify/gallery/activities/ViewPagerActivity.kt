@@ -180,6 +180,7 @@ import org.fossify.gallery.helpers.getPermissionToRequest
 import org.fossify.gallery.helpers.SlideshowRound
 import org.fossify.gallery.helpers.ViewerHandoff
 import org.fossify.gallery.helpers.refreshedPosition
+import org.fossify.gallery.helpers.refreshShuffle
 import org.fossify.gallery.helpers.viewerPosition
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
@@ -197,6 +198,8 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private var mDirectory = ""
     private var mIsFullScreen = false
     private var browsePosition = -1
+    // Keep the complete album in mMediaFiles for starting a new round with different filters.
+    private var shuffledBrowse: ArrayList<Medium>? = null
     private var round: SlideshowRound? = null
     private var mPos: Int
         get() = round?.position ?: browsePosition
@@ -649,6 +652,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             toast(R.string.no_media_for_slideshow)
             return
         }
+        shuffledBrowse = null
         round = next
         updatePagerItems(next.items)
         if (config.slideshowAnimation == SLIDESHOW_ANIMATION_FADE) {
@@ -768,13 +772,26 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         return true
     }
 
-    private fun stopSlideshow() {
+    private fun stopSlideshow(tapped: Boolean = false) {
         val active = round ?: return
         pauseSlideshow()
-        browsePosition = active.browsePosition(mMediaFiles, browsePosition)
+        val exit = active.exitToBrowse(mMediaFiles, browsePosition, tapped)
+        browsePosition = exit.position
+        shuffledBrowse = exit.shuffle
         round = null
         binding.viewPager.setPageTransformer(false, DefaultPageTransformer())
-        updatePagerItems(mMediaFiles)
+        if (exit.shuffle == null) {
+            updatePagerItems(mMediaFiles)
+        } else {
+            // Reused pages still carry the fade transform, including invisible neighbours.
+            val pager = binding.viewPager
+            for (i in 0 until pager.childCount) {
+                pager.getChildAt(i).apply {
+                    translationX = 0f
+                    alpha = 1f
+                }
+            }
+        }
         updateActionbarTitle()
         refreshMenuItems()
         showSystemUI()
@@ -1406,6 +1423,13 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     private fun refreshUI(media: ArrayList<Medium>) {
         // Resolve the visible item against the new list before discarding the old one.
+        val refreshedShuffle = shuffledBrowse?.let { refreshShuffle(it, media) }
+        if (refreshedShuffle != null && refreshedShuffle.isEmpty()) {
+            // The filtered round can be empty even when the folder is not.
+            finish()
+            return
+        }
+        val visible = refreshedShuffle ?: media
         val currentPath = getCurrentMedium()?.path
         val portrait = getPortraitPath()
         val portraitNames = if (currentPath == null && portrait.isNotEmpty()) {
@@ -1414,15 +1438,16 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             null
         }
         mPos = if (currentPath == null) {
-            viewerPosition(media, mPath, mPos, portraitNames)
+            viewerPosition(visible, mPath, mPos, portraitNames)
         } else {
-            refreshedPosition(mMediaFiles, mPos, media)
+            refreshedPosition(getCurrentMedia(), mPos, visible)
         }
         forceRefresh = false
         mMediaFiles = media
+        shuffledBrowse = refreshedShuffle
 
         updateActionbarTitle()
-        updatePagerItems(mMediaFiles)
+        updatePagerItems(visible)
 
         refreshMenuItems()
         checkOrientation()
@@ -1523,7 +1548,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         if (mIsFullScreen) {
             hideSystemUI()
         } else {
-            stopSlideshow()
+            stopSlideshow(tapped = true)
             showSystemUI()
         }
     }
@@ -1564,7 +1589,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
     }
 
-    private fun getCurrentMedia() = round?.items ?: mMediaFiles
+    private fun getCurrentMedia() = round?.items ?: shuffledBrowse ?: mMediaFiles
 
     private fun getCurrentPath() = getCurrentMedium()?.path ?: ""
 
