@@ -70,6 +70,8 @@ data class SyncState(
 
 @Dao
 abstract class IndexDao {
+    internal val orders = GridOrderCache()
+
     @Query("SELECT * FROM sync_state WHERE id = 1")
     abstract fun state(): SyncState?
 
@@ -150,12 +152,14 @@ abstract class IndexDao {
         move(oldPath, newPath, parent, dest.name)
         invalidate(File(oldPath).parent.orEmpty())
         invalidate(parent)
+        orders.invalidate()
     }
 
     @Transaction
     open fun remove(folder: String) {
         clearFiles(folder)
         clearAlbum(folder)
+        orders.invalidate()
     }
 
     // Each directory is a checkpoint. A cancelled scan never commits half a directory.
@@ -167,6 +171,7 @@ abstract class IndexDao {
             putFiles(batch.map { FileRow(ids[it.path] ?: 0L, album.folder, it) })
         }
         putAlbum(album)
+        orders.invalidate()
     }
 }
 

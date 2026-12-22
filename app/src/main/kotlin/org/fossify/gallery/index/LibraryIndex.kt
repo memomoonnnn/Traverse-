@@ -222,6 +222,7 @@ internal class LibraryIndex private constructor(private val app: Context) {
         if (sorting and SORT_BY_RANDOM != 0 || !app.canReadIndex() || resetting || path == RECYCLE_BIN ||
             favorites && (!app.directFiles() || config.fileLoadingPriority == PRIORITY_VALIDITY)) return null
         val source = dao
+        val revision = source.orders.revision
         val state = source.state() ?: return null
         val scope = app.indexScope()
         val direct = app.directFiles()
@@ -229,7 +230,8 @@ internal class LibraryIndex private constructor(private val app: Context) {
         if (state.status != "ready" || state.scope != scope || state.completed == 0L) return null
 
         fun valid(): Boolean {
-            if (cancelled() || resetting || !app.canReadIndex() || dao !== source || source.state() != state ||
+            if (cancelled() || resetting || !app.canReadIndex() || dao !== source || source.orders.revision != revision ||
+                source.state() != state ||
                 app.indexScope() != scope) return false
             val generation = app.mediaGeneration()
             return (direct || generation.isNotEmpty()) && generation == state.generation
@@ -288,28 +290,39 @@ internal class LibraryIndex private constructor(private val app: Context) {
             if (dates != null) return DatePages(path, dates) { query -> readPage { source.page(query) } }
         }
 
-        val order = GridOrder(sorting, grouping)
-        val projection = arrayListOf<OrderRow>()
+        val start = SystemClock.elapsedRealtime()
         val paths = if (favorites) app.favoritesDB.getAllFavoritePaths() else albums.map { it.folder }.filter { it in stamps }
-        val checked = hashSetOf<String>()
-        for (batch in paths.asSequence().chunked(400)) {
-            if (cancelled() || resetting) return null
-            val rows = source.orderRows(order.query(batch, favorites))
-            if (favorites) {
-                // For partial hits keep the existing preview and offline-file verification.
-                if (rows.size != batch.size) return null
-                for (row in rows) {
-                    val file = File(row.favoritePath ?: return null)
-                    val folder = file.parent ?: return null
-                    if (!showHidden && file.name.startsWith('.')) return null
-                    if (checked.add(folder) && (!visible(folder, hidden) ||
-                            !reusable(folder, stamps[folder] ?: return null))) return null
-                }
+        if (favorites) {
+            // Check every parent even on reuse. Ancestor visibility can change outside Room.
+            val checked = hashSetOf<String>()
+            for (favorite in paths) {
+                if (cancelled()) return null
+                val file = File(favorite)
+                val folder = file.parent ?: return null
+                if (!showHidden && file.name.startsWith('.')) return null
+                if (checked.add(folder) && (!visible(folder, hidden) ||
+                        !reusable(folder, stamps[folder] ?: return null))) return null
             }
-            projection.addAll(rows)
         }
-        if (projection.isEmpty() || cancelled()) return null
-        val sequence = order.arrange(projection)
+        val orderKey = OrderKey(scope, state.generation, favorites, paths, sorting, grouping)
+        var reused = true
+        val sequence = source.orders.resolve(revision, orderKey) {
+            reused = false
+            val order = GridOrder(sorting, grouping)
+            val projection = arrayListOf<OrderRow>()
+            for (batch in paths.asSequence().chunked(400)) {
+                if (cancelled() || resetting) return@resolve null
+                val rows = source.orderRows(order.query(batch, favorites))
+                // Partial matches still need the offline-file verification path.
+                if (favorites && rows.size != batch.size) return@resolve null
+                projection.addAll(rows)
+            }
+            if (projection.isEmpty() || !valid()) return@resolve null
+            order.arrange(projection)
+        } ?: return null
+        if (!valid()) return null
+        Diagnostics.event("grid order reused=$reused rows=${sequence.ids.size} groups=${sequence.sections.size} " +
+            "elapsedMs=${SystemClock.elapsedRealtime() - start}")
         val title = MediaFetcher(app).sectionTitle(grouping)
         OrderedPages(sequence, title) { ids -> readPage { source.pageByKeys(ids) } }
     }

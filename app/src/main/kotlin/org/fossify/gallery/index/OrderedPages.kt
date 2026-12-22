@@ -13,7 +13,7 @@ import java.util.Locale
 // A page plan retains row IDs and section boundaries, never the full projection.
 data class OrderRow(
     val fileKey: Long, var textValue: String?, val numberValue: Long,
-    val groupText: String?, val groupNumber: Long, val favoritePath: String?
+    val groupText: String?, val groupNumber: Long
 )
 
 internal class GridOrder(val sorting: Int, val grouping: Int) {
@@ -42,18 +42,17 @@ internal class GridOrder(val sorting: Int, val grouping: Int) {
 
     fun query(paths: List<String>, favorites: Boolean): SimpleSQLiteQuery {
         val field = if (favorites) "full_path" else "folder"
-        val membership = if (favorites) "full_path" else "NULL"
         val slots = paths.joinToString(",") { "?" }
         // A stable sort preserves the legacy input sequence when primary keys tie.
         val order = if (favorites) "full_path" else "folder, date_taken, fileKey"
         return SimpleSQLiteQuery(
             "SELECT fileKey, $text AS textValue, $number AS numberValue, $groupText AS groupText, " +
-                "$groupNumber AS groupNumber, $membership AS favoritePath FROM files WHERE $field IN ($slots) ORDER BY $order",
+                "$groupNumber AS groupNumber FROM files WHERE $field IN ($slots) ORDER BY $order",
             paths.toTypedArray()
         )
     }
 
-    fun arrange(rows: List<OrderRow>): GridSequence {
+    fun arrange(rows: MutableList<OrderRow>): GridSequence {
         val locale = Locale.getDefault()
         val numeric = AlphanumericComparator()
         val compare = Comparator<OrderRow> { a, b ->
@@ -63,29 +62,34 @@ internal class GridOrder(val sorting: Int, val grouping: Int) {
                 else -> a.textValue!!.compareTo(b.textValue!!)
             }
         }
+        val comparator = if (sorting and SORT_DESCENDING == 0) compare else compare.reversed()
         val groups = HashMap<String, MutableList<OrderRow>>()
         val scratch = Medium()
         rows.forEach { row ->
             row.textValue = row.textValue?.let {
                 (if (sorting and SORT_BY_NAME != 0) it.normalizeString() else it).lowercase(locale)
             }
-            val key = if (grouping == GROUP_BY_NONE) "" else {
-                scratch.name = row.groupText.orEmpty()
-                scratch.parentPath = scratch.name
-                scratch.taken = row.groupNumber
-                scratch.modified = row.groupNumber
-                scratch.type = row.groupNumber.toInt()
-                scratch.getGroupingKey(grouping)
+            if (grouping == GROUP_BY_NONE) return@forEach
+            val key = with(scratch) {
+                name = row.groupText.orEmpty()
+                parentPath = name
+                taken = row.groupNumber
+                modified = row.groupNumber
+                type = row.groupNumber.toInt()
+                getGroupingKey(grouping)
             }
             groups.getOrPut(key) { arrayListOf() }.add(row)
+        }
+        if (grouping == GROUP_BY_NONE) {
+            rows.sortWith(comparator)
+            return GridSequence(LongArray(rows.size) { rows[it].fileKey }, emptyMap())
         }
         val ids = LongArray(rows.size)
         val sections = hashMapOf<Int, GridSection>()
         var position = 0
-        val comparator = if (sorting and SORT_DESCENDING == 0) compare else compare.reversed()
         for ((key, group) in groups.toSortedMap(groupComparator(grouping))) {
             group.sortWith(comparator)
-            if (grouping != GROUP_BY_NONE) sections[position] = GridSection(key, group.size)
+            sections[position] = GridSection(key, group.size)
             group.forEach { ids[position++] = it.fileKey }
         }
         return GridSequence(ids, sections)
