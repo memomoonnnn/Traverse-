@@ -20,6 +20,10 @@ class Config(context: Context) : BaseConfig(context) {
         fun newInstance(context: Context) = Config(context)
     }
 
+    var hasSeenForkNotice: Boolean
+        get() = prefs.getBoolean("traverse_fork_notice_seen", false)
+        set(value) = prefs.edit().putBoolean("traverse_fork_notice_seen", value).apply()
+
     var directorySorting: Int
         get(): Int = prefs.getInt(DIRECTORY_SORT_ORDER, SORT_BY_DATE_MODIFIED or SORT_DESCENDING)
         set(order) = prefs.edit().putInt(DIRECTORY_SORT_ORDER, order).apply()

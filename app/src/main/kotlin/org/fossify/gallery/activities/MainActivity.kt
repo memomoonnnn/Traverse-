@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.RelativeLayout
 import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.snackbar.Snackbar
 import org.fossify.commons.dialogs.CreateNewFolderDialog
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.dialogs.RadioGroupDialog
@@ -590,6 +591,16 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
             checkOTGPath()
             checkDefaultSpamFolders()
+
+            if (!mIsThirdPartyIntent && !config.hasSeenForkNotice && !config.showAll) {
+                Snackbar.make(binding.root, R.string.traverse_origin, Snackbar.LENGTH_LONG)
+                    .setAction(org.fossify.commons.R.string.about) { launchAbout() }
+                    .addCallback(object : Snackbar.Callback() {
+                        override fun onShown(sb: Snackbar) {
+                            config.hasSeenForkNotice = true
+                        }
+                    }).show()
+            }
 
             if (config.showAll) {
                 showAllMedia()

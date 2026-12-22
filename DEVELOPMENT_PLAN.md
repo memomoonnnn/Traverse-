@@ -24,6 +24,8 @@ Traverse! 的正式包名为 `io.github.memomoonnnn.traverse`，调试版为 `io
 
 应用文案保留 Android 字符串资源。默认英文放在 [values](app/src/main/res/values/)，简体中文放在 [values-zh-rCN](app/src/main/res/values-zh-rCN/)，新增或修改时同步维护两份，缺少翻译时回退英文。通用文案部分来自 Fossify Commons。构建时用 `localeFilters` 限制依赖资源，自动生成的语言选择列表只包含 `en-US` 和 `zh-CN`。屏幕尺寸等资源限定符仍保留。
 
+首次进入普通目录列表时，Traverse! 显示一次分支说明。“关于”页由 `TraverseAboutActivity` 管理，列出本项目、上游来源、贡献者和许可证。设置页直接打开 Commons 的主题编辑器。Commons 7.1.3 在普通页面、Compose 页面和主色选择器内写死了上游包名前缀。[构建配置](app/build.gradle.kts) 中的 `CommonsBranding` 仅将这三处判断改为当前变体的应用 ID。更新 Commons 时应重新检查这三个方法，真机回归覆盖首次启动、常见问题、许可证、启动超过 50 次后选择主色和超过 100 次后进入主题设置。
+
 以下路径相对于 [应用源码目录](app/src/main/kotlin/org/fossify/gallery/)。
 
 | 功能 | 代码入口 | 维护要点 |

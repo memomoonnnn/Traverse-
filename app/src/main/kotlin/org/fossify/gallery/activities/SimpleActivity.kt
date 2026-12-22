@@ -1,5 +1,6 @@
 package org.fossify.gallery.activities
 
+import android.content.Intent
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -11,6 +12,8 @@ import androidx.appcompat.app.AlertDialog
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.FilePickerDialog
 import org.fossify.commons.extensions.*
+import org.fossify.commons.helpers.APP_ICON_IDS
+import org.fossify.commons.helpers.APP_LAUNCHER_NAME
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.isPiePlus
 import org.fossify.gallery.R
@@ -59,7 +62,12 @@ open class SimpleActivity : BaseSimpleActivity() {
 
     override fun getAppLauncherName() = getString(R.string.app_name)
 
-    override fun getRepositoryName() = "Gallery"
+    override fun getRepositoryName() = "Traverse-"
+
+    protected fun commonsIntent(screen: Class<out android.app.Activity>) = Intent(this, screen).apply {
+        putIntegerArrayListExtra(APP_ICON_IDS, getAppIconIDs())
+        putExtra(APP_LAUNCHER_NAME, getAppLauncherName())
+    }
 
     protected fun checkNotchSupport() {
         if (isPiePlus()) {

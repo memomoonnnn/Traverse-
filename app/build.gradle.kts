@@ -1,4 +1,12 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
 import com.android.build.api.variant.FilterConfiguration
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.konan.properties.Properties
@@ -152,6 +160,63 @@ android {
     bundle {
         language {
             enableSplit = false
+        }
+    }
+}
+
+// Commons 7.1.3 ties two notices and its primary color picker to the upstream
+// package prefix. Scope those three comparisons to the actual Traverse variant.
+// No changes to the cached AAR, Android package lookups or other Commons code.
+abstract class CommonsBranding : AsmClassVisitorFactory<CommonsBranding.Parameters> {
+    interface Parameters : InstrumentationParameters {
+        @get:Input val appId: Property<String>
+    }
+
+    private fun target(className: String) = when (className) {
+        "org.fossify.commons.activities.BaseSimpleActivity" -> "onCreate(Landroid/os/Bundle;)V"
+        "org.fossify.commons.activities.CustomizationActivity" -> "pickPrimaryColor()V"
+        "org.fossify.commons.compose.extensions.ActivityExtensionsKt" ->
+            "fakeVersionCheck(Landroid/content/Context;Lkotlin/jvm/functions/Function0;)V"
+        else -> null
+    }
+
+    override fun isInstrumentable(classData: ClassData) = target(classData.className) != null
+
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor {
+        val method = target(classContext.currentClassData.className)
+        val appId = parameters.get().appId.get()
+        return object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+            private var replaced = 0
+
+            override fun visitMethod(
+                access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?
+            ): MethodVisitor {
+                val next = super.visitMethod(access, name, descriptor, signature, exceptions)
+                if (name + descriptor != method) return next
+                return object : MethodVisitor(Opcodes.ASM9, next) {
+                    override fun visitLdcInsn(value: Any) {
+                        if (value == "org.fossify.") {
+                            replaced++
+                            super.visitLdcInsn(appId)
+                        } else {
+                            super.visitLdcInsn(value)
+                        }
+                    }
+                }
+            }
+
+            override fun visitEnd() {
+                check(replaced == 1) { "Review Commons branding integration for $method after dependency changes" }
+                super.visitEnd()
+            }
+        }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.instrumentation.transformClassesWith(CommonsBranding::class.java, InstrumentationScope.ALL) {
+            it.appId.set(variant.applicationId)
         }
     }
 }

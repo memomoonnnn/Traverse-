@@ -13,6 +13,7 @@ import android.text.TextUtils
 import android.widget.Toast
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import org.fossify.commons.activities.CustomizationActivity
 import org.fossify.commons.dialogs.*
 import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.*
@@ -286,7 +287,8 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupCustomizeColors() {
         binding.settingsColorCustomizationHolder.setOnClickListener {
-            startCustomizationActivity()
+            // The upstream launcher restricts forks after 100 launches. The screen itself is reusable.
+            startActivity(commonsIntent(CustomizationActivity::class.java))
         }
     }
 

@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="traverse_origin">Traverse! is an independent fork of Fossify Gallery.</string>
+    <string name="traverse_version">Version %1$s (%2$d)</string>
+    <string name="traverse_source">Traverse! source code</string>
+    <string name="traverse_issues">Report an issue on GitHub</string>
+    <string name="traverse_upstream">Fossify Gallery source code</string>
+    <string name="traverse_contributors">Fossify contributors</string>
+
     <string name="edit">Edit</string>
     <string name="open_camera">Open camera</string>
     <string name="hidden">(hidden)</string>
