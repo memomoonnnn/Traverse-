@@ -99,9 +99,14 @@ internal class OrderedPages(
     private val sequence: GridSequence,
     private val title: (String, Int) -> String,
     private val query: (List<Long>) -> List<FileRow>?
-) : MediaPages {
+) : SeekablePages {
     private var position = 0
     private var groupStart = 0
+
+    override fun fork() = OrderedPages(sequence, title, query).also {
+        it.position = position
+        it.groupStart = groupStart
+    }
 
     override fun next(): MediaPage? {
         val end = minOf(position + MEDIA_PAGE_SIZE, sequence.ids.size)

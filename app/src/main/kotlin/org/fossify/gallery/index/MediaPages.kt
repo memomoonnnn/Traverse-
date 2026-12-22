@@ -12,6 +12,11 @@ internal fun interface MediaPages {
     fun next(): MediaPage?
 }
 
+internal interface SeekablePages : MediaPages {
+    // A checkpoint owns the next cursor, never the previous page of media.
+    fun fork(): SeekablePages
+}
+
 internal fun MediaPages.readAtLeast(count: Int, cancelled: () -> Boolean): MediaPage? {
     val result = arrayListOf<ThumbnailItem>()
     while (!cancelled()) {
@@ -60,8 +65,10 @@ internal class DatePages(
     private val folder: String,
     private val order: DateOrder,
     private val query: (SimpleSQLiteQuery) -> List<FileRow>?
-) : MediaPages {
+) : SeekablePages {
     private var statement = SimpleSQLiteQuery(order.first, arrayOf<Any>(folder, MEDIA_PAGE_SIZE + 1))
+
+    override fun fork() = DatePages(folder, order, query).also { it.statement = statement }
 
     override fun next(): MediaPage? {
         val rows = query(statement) ?: return null

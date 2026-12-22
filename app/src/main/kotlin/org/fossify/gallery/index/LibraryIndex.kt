@@ -211,7 +211,7 @@ internal class LibraryIndex private constructor(private val app: Context) {
         }
     }
 
-    fun openPages(path: String, all: Boolean, cancelled: () -> Boolean): MediaPages? = connections.read {
+    fun openPages(path: String, all: Boolean, cancelled: () -> Boolean): SeekablePages? = connections.read {
         val key = if (all) SHOW_ALL else path
         val favorites = path == FAVORITES
         val config = app.config

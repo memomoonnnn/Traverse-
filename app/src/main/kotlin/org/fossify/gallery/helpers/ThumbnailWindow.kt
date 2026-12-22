@@ -1,5 +1,6 @@
 package org.fossify.gallery.helpers
 
+import org.fossify.gallery.index.UnloadedMedium
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 
@@ -17,6 +18,7 @@ internal fun thumbnailWindow(
     val step = if (forward) 1 else -1
     var position = if (forward) last + 1 else first - 1
     while (position in items.indices && result.size < count) {
+        if (items[position] === UnloadedMedium) break
         (items[position] as? Medium)?.let(result::add)
         position += step
     }

@@ -111,10 +111,9 @@ import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
 import org.fossify.gallery.helpers.ViewerHandoff
 import org.fossify.gallery.index.Diagnostics
 import org.fossify.gallery.index.MEDIA_PAGE_SIZE
-import org.fossify.gallery.index.MediaPages
+import org.fossify.gallery.index.GridPages
 import org.fossify.gallery.index.ScanTrigger
 import org.fossify.gallery.index.libraryIndex
-import org.fossify.gallery.index.readAtLeast
 import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
@@ -136,7 +135,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mWasFullscreenViewOpen = false
     private var mLastSearchedText = ""
     @Volatile private var mediaRequest = 0L
-    private var pages: MediaPages? = null
+    private var pages: GridPages? = null
     private var readingPage = false
     private var thumbnailStats: ThumbnailStats? = null
     private var whenComplete: (() -> Unit)? = null
@@ -185,7 +184,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
         binding.mediaGrid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                loadNearEnd()
+                loadVisiblePages()
                 getMediaAdapter()?.preload(recyclerView, dx, dy)
             }
         })
@@ -699,7 +698,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         if (!manual && !fromNotification && mPath != RECYCLE_BIN &&
             !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent && mLastSearchedText.isEmpty()) {
             val start = SystemClock.elapsedRealtime()
-            val minimum = if (initial) MEDIA_PAGE_SIZE else maxOf(MEDIA_PAGE_SIZE, mMedia.size)
+            val lastVisible = (binding.mediaGrid.layoutManager as? GridLayoutManager)?.findLastVisibleItemPosition() ?: -1
+            val minimum = if (initial) MEDIA_PAGE_SIZE else maxOf(MEDIA_PAGE_SIZE, lastVisible + 1 + MEDIA_PAGE_SIZE)
             ensureBackgroundThread {
                 val result = runCatching {
                     val cancelled = { mediaRequest != request }
@@ -707,23 +707,21 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                         return@runCatching null
                     }
                     val source = libraryIndex.openPages(mPath, mShowAll, cancelled) ?: return@runCatching null
-                    val first = source.readAtLeast(minimum) { mediaRequest != request } ?: return@runCatching null
-                    source to first
+                    GridPages(source).takeIf { it.open(minimum) { mediaRequest != request } }
                 }.onFailure { Diagnostics.event("grid page fallback", it) }.getOrNull()
                 runOnUiThread {
                     if (request != mediaRequest || isDestroyed) return@runOnUiThread
-                    if (result == null || result.second.items.isEmpty() || mLastSearchedText.isNotEmpty()) {
+                    if (result == null || result.items.isEmpty() || mLastSearchedText.isNotEmpty()) {
                         loadUnpaged(request, initial, fromNotification, manual, synced = mShowAll)
                     } else {
-                        val (source, first) = result
-                        pages = source.takeIf { first.more }
-                        gotMedia(first.items, false, true, request)
+                        pages = result.takeUnless { it.complete }
+                        gotMedia(result.items, false, true, request)
                         binding.mediaGrid.doOnPreDraw {
                             if (mediaRequest == request) {
                                 val runtime = Runtime.getRuntime()
-                                Diagnostics.event("grid first rows=${first.items.size} elapsedMs=${SystemClock.elapsedRealtime() - start} " +
+                                Diagnostics.event("grid first rows=${result.items.size} elapsedMs=${SystemClock.elapsedRealtime() - start} " +
                                     "heapBytes=${runtime.totalMemory() - runtime.freeMemory()}")
-                                it.post { loadNearEnd() }
+                                it.post { loadVisiblePages() }
                             }
                         }
                         finishLoading()
@@ -735,53 +733,87 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun loadNearEnd() {
-        if (pages == null || readingPage) return
+    private fun loadVisiblePages() {
+        val window = pages ?: return
+        if (readingPage) return
         val grid = binding.mediaGrid.layoutManager as? GridLayoutManager ?: return
-        if (grid.findLastVisibleItemPosition() >= mMedia.size - maxOf(48, grid.spanCount * 4)) loadNext()
-    }
-
-    // Search, select-all and playback need the entire sequence, even before the first scroll.
-    private fun withCompleteMedia(action: () -> Unit) {
-        if (pages == null) {
-            action()
-        } else {
-            whenComplete = action
-            binding.mediaRefreshLayout.isRefreshing = true
-            loadNext()
+        val first = grid.findFirstVisibleItemPosition()
+        val last = grid.findLastVisibleItemPosition()
+        val read = window.request(first, last, maxOf(48, grid.spanCount * 4)) ?: return
+        val request = mediaRequest
+        readingPage = true
+        ensureBackgroundThread {
+            val update = runCatching { read() }
+                .onFailure { Diagnostics.event("grid continuation fallback", it) }.getOrNull()
+            runOnUiThread {
+                if (request != mediaRequest || isDestroyed || pages !== window) return@runOnUiThread
+                readingPage = false
+                val adapter = getMediaAdapter()
+                if (update == null || adapter == null || adapter.itemCount != mMedia.size) {
+                    fallbackFromPages(request)
+                    return@runOnUiThread
+                }
+                val start = window.publish(update)
+                if (update.index == null) adapter.appendMedia(update.page.items)
+                else adapter.replacePage(mMedia, start, update.page.items.size)
+                val layout = binding.mediaGrid.layoutManager as? GridLayoutManager
+                if (layout != null) {
+                    val visibleFirst = layout.findFirstVisibleItemPosition().takeIf { it >= 0 } ?: first
+                    val visibleLast = layout.findLastVisibleItemPosition().takeIf { it >= visibleFirst } ?: last
+                    window.trim(visibleFirst, visibleLast, adapter::isPinned) { at, size ->
+                        adapter.replacePage(mMedia, at, size)
+                    }
+                }
+                if (window.complete) pages = null
+                if (whenComplete != null) loadCompleteMedia()
+                else binding.mediaGrid.post { loadVisiblePages() }
+            }
         }
     }
 
-    private fun loadNext() {
-        val source = pages ?: return
+    private fun fallbackFromPages(request: Long) {
+        pages = null
+        mIsGettingMedia = true
+        startAsyncTask(request, false, false)
+    }
+
+    // Explicit bulk operations must cover evicted pages as well as the unread tail.
+    private fun withCompleteMedia(action: () -> Unit) {
+        if (pages == null && !mIsGettingMedia) {
+            action()
+            return
+        }
+        whenComplete = action
+        binding.mediaRefreshLayout.isRefreshing = true
+        if (!mIsGettingMedia) loadCompleteMedia()
+    }
+
+    private fun loadCompleteMedia() {
         if (readingPage) return
-        readingPage = true
+        val window = pages
+        if (window == null) {
+            binding.mediaRefreshLayout.isRefreshing = false
+            runPendingAction()
+            return
+        }
         val request = mediaRequest
-        val minimum = if (whenComplete == null) MEDIA_PAGE_SIZE else Int.MAX_VALUE
+        readingPage = true
         ensureBackgroundThread {
-            val page = runCatching {
-                source.readAtLeast(minimum) { request != mediaRequest }
-            }.onFailure { Diagnostics.event("grid continuation fallback", it) }.getOrNull()
+            val all = runCatching { window.readAll { mediaRequest != request } }
+                .onFailure { Diagnostics.event("grid bulk fallback", it) }.getOrNull()
             runOnUiThread {
-                if (request != mediaRequest || isDestroyed) return@runOnUiThread
+                if (request != mediaRequest || isDestroyed || pages !== window) return@runOnUiThread
                 readingPage = false
-                if (page == null) {
-                    pages = null
-                    mIsGettingMedia = true
-                    startAsyncTask(request, false, false)
+                if (all == null) {
+                    fallbackFromPages(request)
                     return@runOnUiThread
                 }
-                mMedia.addAll(page.items)
-                getMediaAdapter()?.appendMedia(page.items)
-                if (!page.more) {
-                    pages = null
-                    binding.mediaRefreshLayout.isRefreshing = false
-                    runPendingAction()
-                } else if (whenComplete != null) {
-                    loadNext()
-                } else {
-                    binding.mediaGrid.post { loadNearEnd() }
-                }
+                pages = null
+                mMedia = all.items
+                getMediaAdapter()?.materialize(mMedia)
+                handleGridSpacing()
+                binding.mediaRefreshLayout.isRefreshing = false
+                runPendingAction()
             }
         }
     }
@@ -800,8 +832,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             pendingPull = false
             pendingNotification = false
             if (pull) getMedia(manual = true) else onMediaChanged()
-        } else if (pages == null) {
-            runPendingAction()
+        } else if (whenComplete != null) {
+            loadCompleteMedia()
         }
     }
 
@@ -1160,7 +1192,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             putExtra(SHOW_RECYCLE_BIN, mPath == RECYCLE_BIN)
             putExtra(IS_FROM_GALLERY, true)
             putExtra(SLIDESHOW_START_ON_ENTER, slideshow)
-            putExtra(ViewerHandoff.EXTRA, ViewerHandoff.prepare(mMedia))
+            putExtra(ViewerHandoff.EXTRA, ViewerHandoff.prepare(mMedia, path))
             startActivity(this)
         }
     }

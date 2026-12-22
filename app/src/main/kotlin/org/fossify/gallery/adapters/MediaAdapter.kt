@@ -99,6 +99,7 @@ import org.fossify.gallery.helpers.TYPE_RAWS
 import org.fossify.gallery.helpers.ThumbnailKey
 import org.fossify.gallery.helpers.ThumbnailStats
 import org.fossify.gallery.helpers.thumbnailWindow
+import org.fossify.gallery.index.UnloadedMedium
 import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
@@ -176,6 +177,8 @@ class MediaAdapter(
 
     override fun onBindViewHolder(holder: MyRecyclerViewAdapter.ViewHolder, position: Int) {
         val tmbItem = media.getOrNull(position) ?: return
+        holder.itemView.visibility = if (tmbItem === UnloadedMedium) View.INVISIBLE else View.VISIBLE
+        if (tmbItem === UnloadedMedium) return
         val allowLongPress = (!isAGetIntent || allowMultiplePicks) && tmbItem is Medium
         holder.bindView(tmbItem, tmbItem is Medium, allowLongPress) { itemView, adapterPosition ->
             if (tmbItem is Medium) {
@@ -192,6 +195,7 @@ class MediaAdapter(
     override fun getItemViewType(position: Int): Int {
         val tmbItem = media[position]
         return when {
+            tmbItem === UnloadedMedium -> ITEM_MEDIUM_PHOTO
             tmbItem is ThumbnailSection -> ITEM_SECTION
             (tmbItem as Medium).isVideo() || tmbItem.isPortrait() -> ITEM_MEDIUM_VIDEO_PORTRAIT
             else -> ITEM_MEDIUM_PHOTO
@@ -258,7 +262,7 @@ class MediaAdapter(
 
     override fun getSelectableItemCount() = media.count { it is Medium }
 
-    override fun getIsItemSelectable(position: Int) = !isASectionTitle(position)
+    override fun getIsItemSelectable(position: Int) = media.getOrNull(position) is Medium
 
     override fun getItemSelectionKey(position: Int) = selection.key(media, position)
 
@@ -702,6 +706,25 @@ class MediaAdapter(
 
     private fun getItemWithKey(key: Int): Medium? = media.getOrNull(getItemKeyPosition(key)) as? Medium
 
+    fun isPinned(range: IntRange) = selectedKeys.any { getItemKeyPosition(it) in range }
+
+    fun replacePage(items: List<ThumbnailItem>, start: Int, size: Int) {
+        for (i in start until start + size) media[i] = items[i]
+        lastWindow = null
+        notifyItemRangeChanged(start, size)
+    }
+
+    fun materialize(items: ArrayList<ThumbnailItem>) {
+        // Retain selection only if the same keys still identify the same paths.
+        if (selectedKeys.any { key ->
+                val i = getItemKeyPosition(key)
+                i < 0 || (items.getOrNull(i) as? Medium)?.path != getItemWithKey(key)?.path
+            }) return updateMedia(items)
+        clearPreloads()
+        media = ArrayList(items)
+        notifyDataSetChanged()
+    }
+
     fun appendMedia(items: List<ThumbnailItem>) {
         val start = media.size
         media.addAll(items)
@@ -859,7 +882,7 @@ class MediaAdapter(
             realIndex++
         }
 
-        return (media[realIndex] as? Medium)?.getBubbleText(sorting, activity, dateFormat, timeFormat) ?: ""
+        return (media.getOrNull(realIndex) as? Medium)?.getBubbleText(sorting, activity, dateFormat, timeFormat) ?: ""
     }
 
     private fun bindItem(view: View, medium: Medium): MediaItemBinding {
