@@ -12,13 +12,17 @@ class VideoScrubberTest {
     private val modes = mutableListOf<Boolean>()
     private val displayed = mutableListOf<Long>()
     private val seeks = mutableListOf<Long>()
+    private val keyframes = mutableListOf<Boolean>()
     private val scrubber = VideoScrubber(
         nowMs = { now },
         postFrame = { assertNull(frame); frame = it },
         removeFrame = { if (frame === it) frame = null },
         setScrubbing = { modes.add(it) },
         display = { displayed.add(it) },
-        seek = { seeks.add(it) }
+        seek = { position, keyframe ->
+            seeks.add(position)
+            keyframes.add(keyframe)
+        }
     )
 
     private fun draw(time: Long) {
@@ -30,7 +34,7 @@ class VideoScrubberTest {
 
     @Test
     fun mergesMovesAndKeepsPlaybackSuppressedWhileHeld() {
-        scrubber.begin()
+        scrubber.begin(3000)
         listOf(3010L, 3020L, 3020L, 3030L).forEach(scrubber::move)
         draw(0)
         now = 500
@@ -47,7 +51,7 @@ class VideoScrubberTest {
 
     @Test
     fun showsEveryFrameButOnlyDecodesTheLatestPendingPreview() {
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(100)
         draw(0)
         scrubber.move(200)
@@ -63,7 +67,7 @@ class VideoScrubberTest {
 
     @Test
     fun releaseBypassesPreviewLimitAndInvalidatesTheQueuedFrame() {
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(100)
         draw(0)
         scrubber.move(200)
@@ -73,7 +77,7 @@ class VideoScrubberTest {
         assertNull(frame)
         assertEquals(listOf(100L, 250L), seeks)
         assertEquals(250L, displayed.last())
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(200)
         draw(32)
         assertEquals(200L, seeks.last())
@@ -81,7 +85,7 @@ class VideoScrubberTest {
 
     @Test
     fun interruptionBeforeFirstFrameCommitsOnceAndClearsPendingWork() {
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(500)
         scrubber.finish()
         scrubber.finish()
@@ -93,7 +97,7 @@ class VideoScrubberTest {
 
     @Test
     fun fastReleaseUsesTheLiftPositionEvenBeforeTheFirstFrame() {
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(100)
         scrubber.finish(180)
         assertEquals(listOf(180L), displayed)
@@ -103,10 +107,10 @@ class VideoScrubberTest {
 
     @Test
     fun finishingWithoutMovementDoesNotReplayThePreviousDrag() {
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(500)
         scrubber.finish(null)
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.finish()
         assertEquals(listOf(500L), seeks)
         assertEquals(listOf(true, false, true, false), modes)
@@ -114,7 +118,7 @@ class VideoScrubberTest {
 
     @Test
     fun returningToLastPreviewDoesNotDecodeTwice() {
-        scrubber.begin()
+        scrubber.begin(0)
         scrubber.move(100)
         draw(0)
         scrubber.move(200)
@@ -124,5 +128,47 @@ class VideoScrubberTest {
         scrubber.finish()
         assertEquals(listOf(100L, 200L, 100L), displayed)
         assertEquals(listOf(100L), seeks)
+    }
+
+    @Test
+    fun fastStartThenSlowMotionWithoutLiftingReturnsToExactPreview() {
+        scrubber.begin(5_000)
+        scrubber.move(20_000)
+        draw(16)
+        scrubber.move(40_000)
+        draw(66)
+        scrubber.move(40_050)
+        draw(82)
+        scrubber.move(40_100)
+        draw(116)
+        assertEquals(listOf(true, true, false), keyframes)
+        assertEquals(listOf(20_000L, 40_000L, 40_100L), seeks)
+        assertTrue(scrubber.active)
+    }
+
+    @Test
+    fun holdingStillAfterFastDragRefinesSameTargetOnceWithoutResuming() {
+        scrubber.begin(0)
+        scrubber.move(20_111)
+        draw(16)
+        draw(100)
+        assertEquals(listOf(true), keyframes)
+        draw(166)
+        assertEquals(listOf(true, false), keyframes)
+        assertEquals(listOf(20_111L, 20_111L), seeks)
+        assertEquals(listOf(true), modes)
+        assertNull(frame)
+    }
+
+    @Test
+    fun releasingAtTheLastKeyframeTargetStillSeeksExactlyAndCancelsRefinement() {
+        scrubber.begin(50_000)
+        scrubber.move(20_123)
+        draw(16)
+        scrubber.finish(20_123)
+        assertEquals(listOf(true, false), keyframes)
+        assertEquals(listOf(20_123L, 20_123L), seeks)
+        assertNull(frame)
+        assertFalse(scrubber.active)
     }
 }

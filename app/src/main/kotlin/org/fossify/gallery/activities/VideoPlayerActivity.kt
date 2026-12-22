@@ -133,7 +133,12 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         removeFrame = { binding.root.removeCallbacks(it) },
         setScrubbing = { mExoPlayer?.setScrubbingModeEnabled(it) },
         display = ::displayPosition,
-        seek = { mExoPlayer?.seekTo(it) }
+        seek = { position, keyframe ->
+            mExoPlayer?.apply {
+                setSeekParameters(if (keyframe) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
+                seekTo(position)
+            }
+        }
     )
 
     private var mIgnoreCloseDown = false
@@ -781,7 +786,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                         binding.videoSurfaceFrame.controller.state.zoom != 1f
                     ) return
                     mIgnoreCloseDown = true
-                    scrubber.begin()
+                    scrubber.begin(start)
                     if (mIsFullscreen) showScrubControls(true)
                 }
                 scrubber.move(target)
@@ -858,9 +863,10 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     override fun onStartTrackingTouch(seekBar: SeekBar?) {
-        if (mExoPlayer != null && mDuration > 0) {
+        val player = mExoPlayer ?: return
+        if (mDuration > 0) {
             mProgressAtDown = null
-            scrubber.begin()
+            scrubber.begin(player.currentPosition)
         }
     }
 
