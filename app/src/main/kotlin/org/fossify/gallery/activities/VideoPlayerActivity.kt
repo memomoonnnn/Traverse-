@@ -94,10 +94,9 @@ import org.fossify.gallery.helpers.VideoGestureCallbacks
 import org.fossify.gallery.helpers.VideoGestureHelper
 import org.fossify.gallery.helpers.displayAspectRatio
 import org.fossify.gallery.helpers.fitVideo
+import org.fossify.gallery.helpers.videoSeekTarget
 import org.fossify.gallery.interfaces.PlaybackSpeedListener
 import java.text.DecimalFormat
-import kotlin.math.max
-import kotlin.math.min
 
 open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeListener,
     TextureView.SurfaceTextureListener, PlaybackSpeedListener {
@@ -747,7 +746,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 mTouchDownX = event.rawX
                 mTouchDownY = event.rawY
                 mTouchDownTime = System.currentTimeMillis()
-                mProgressAtDown = mExoPlayer!!.currentPosition
+                mProgressAtDown = mExoPlayer?.currentPosition ?: return
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -761,6 +760,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                         diffY
                     )) && binding.videoSurfaceFrame.controller.state.zoom == 1f
                 ) {
+                    val target = videoSeekTarget(mProgressAtDown, mDuration, diffX, mScreenWidth) ?: return
                     if (!mIsDragged) {
                         arrayOf(
                             binding.bottomVideoTimeHolder.videoCurrTime,
@@ -772,13 +772,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                     }
                     mIgnoreCloseDown = true
                     mIsDragged = true
-                    var percent = ((diffX / mScreenWidth) * 100).toInt()
-                    percent = min(100, max(-100, percent))
-
-                    val skipLength = mDuration * (percent.toDouble() / 100)
-                    var newProgress = mProgressAtDown + skipLength
-                    newProgress = newProgress.coerceIn(0.0, mExoPlayer!!.duration.toDouble())
-                    setPosition(newProgress.toLong())
+                    setPosition(target)
                     resetPlayWhenReady()
                 }
             }
