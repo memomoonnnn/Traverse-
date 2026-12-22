@@ -28,14 +28,18 @@ val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86" to 3, "x86_64" 
 val abiSplits = providers.gradleProperty("ABI_SPLITS").map(String::toBoolean).getOrElse(false)
 
 base {
-    archivesName = "gallery-$baseVersionCode"
+    archivesName = "Traverse-$baseVersionCode"
 }
 
 android {
     compileSdk = project.libs.versions.app.build.compileSDKVersion.get().toInt()
 
     defaultConfig {
-        applicationId = project.property("APP_ID").toString()
+        val baseAppId = project.property("APP_ID").toString()
+        applicationId = baseAppId
+        resValue("string", "package_name", baseAppId)
+        // Commons resolves color aliases using the application ID without the debug suffix.
+        manifestPlaceholders["launcherPackage"] = baseAppId
         minSdk = project.libs.versions.app.build.minimumSDK.get().toInt()
         targetSdk = project.libs.versions.app.build.targetSDK.get().toInt()
         versionName = project.property("VERSION_NAME").toString()
@@ -63,6 +67,7 @@ android {
     }
 
     buildFeatures {
+        resValues = true
         viewBinding = true
         buildConfig = true
     }
@@ -127,7 +132,8 @@ android {
         )
     }
 
-    namespace = project.property("APP_ID").toString()
+    // Activities, custom views and generated R classes keep the original source namespace.
+    namespace = "org.fossify.gallery"
 
     lint {
         checkReleaseBuilds = false
@@ -162,7 +168,7 @@ if (abiSplits) {
                 val unsignedSuffix =
                     if (output.outputFileName.get().endsWith("-unsigned.apk")) "-unsigned" else ""
                 output.versionCode.set(versionCode)
-                output.outputFileName.set("gallery-$versionCode-foss${abiSuffix}-release${unsignedSuffix}.apk")
+                output.outputFileName.set("Traverse-$versionCode-foss${abiSuffix}-release${unsignedSuffix}.apk")
             }
         }
     }

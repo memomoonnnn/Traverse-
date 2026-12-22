@@ -74,7 +74,10 @@ fun Activity.setAs(path: String) {
 }
 
 fun Activity.openPath(path: String, forceChooser: Boolean, extras: HashMap<String, Boolean> = HashMap()) {
-    openPathIntent(path, forceChooser, BuildConfig.APPLICATION_ID, extras = extras)
+    // Commons only adds the gallery origin automatically for the upstream package IDs.
+    openPathIntent(path, forceChooser, BuildConfig.APPLICATION_ID, extras = HashMap(extras).apply {
+        put(IS_FROM_GALLERY, true)
+    })
 }
 
 fun Activity.launchGesturePlayer(path: String, extras: HashMap<String, Boolean> = HashMap()) {
