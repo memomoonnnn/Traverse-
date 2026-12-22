@@ -24,23 +24,34 @@ internal fun MediaPages.readAtLeast(count: Int, cancelled: () -> Boolean): Media
 }
 
 // A stable sort on the previous (date_taken, fileKey) input keeps those ties
-// ascending even when the primary field is descending. Bind values, never paths in SQL.
+// ascending even when the primary field is descending. Seek each disjoint
+// range directly, including the tail of a large set of identical timestamps.
 internal enum class DateOrder(val first: String, val next: String) {
     TAKEN(
-        "SELECT * FROM files WHERE folder = ? ORDER BY date_taken, fileKey LIMIT ?",
-        "SELECT * FROM files WHERE folder = ? AND (date_taken, fileKey) > (?, ?) ORDER BY date_taken, fileKey LIMIT ?"
+        "SELECT * FROM files INDEXED BY index_files_folder_date_taken WHERE folder = ? ORDER BY date_taken, fileKey LIMIT ?",
+        """SELECT * FROM files INDEXED BY index_files_folder_date_taken WHERE folder = ? AND date_taken = ? AND fileKey > ?
+            UNION ALL SELECT * FROM files INDEXED BY index_files_folder_date_taken WHERE folder = ? AND date_taken > ?
+            ORDER BY date_taken, fileKey LIMIT ?"""
     ),
     TAKEN_DESC(
-        "SELECT * FROM files WHERE folder = ? ORDER BY date_taken DESC, fileKey LIMIT ?",
-        "SELECT * FROM files WHERE folder = ? AND date_taken <= ? AND (date_taken < ? OR fileKey > ?) ORDER BY date_taken DESC, fileKey LIMIT ?"
+        "SELECT * FROM files INDEXED BY taken_desc WHERE folder = ? ORDER BY date_taken DESC, fileKey LIMIT ?",
+        """SELECT * FROM files INDEXED BY taken_desc WHERE folder = ? AND date_taken = ? AND fileKey > ?
+            UNION ALL SELECT * FROM files INDEXED BY taken_desc WHERE folder = ? AND date_taken < ?
+            ORDER BY date_taken DESC, fileKey LIMIT ?"""
     ),
     MODIFIED(
-        "SELECT * FROM files WHERE folder = ? ORDER BY last_modified, date_taken, fileKey LIMIT ?",
-        "SELECT * FROM files WHERE folder = ? AND (last_modified, date_taken, fileKey) > (?, ?, ?) ORDER BY last_modified, date_taken, fileKey LIMIT ?"
+        "SELECT * FROM files INDEXED BY modified_asc WHERE folder = ? ORDER BY last_modified, date_taken, fileKey LIMIT ?",
+        """SELECT * FROM files INDEXED BY modified_asc WHERE folder = ? AND last_modified = ? AND date_taken = ? AND fileKey > ?
+            UNION ALL SELECT * FROM files INDEXED BY modified_asc WHERE folder = ? AND last_modified = ? AND date_taken > ?
+            UNION ALL SELECT * FROM files INDEXED BY modified_asc WHERE folder = ? AND last_modified > ?
+            ORDER BY last_modified, date_taken, fileKey LIMIT ?"""
     ),
     MODIFIED_DESC(
-        "SELECT * FROM files WHERE folder = ? ORDER BY last_modified DESC, date_taken, fileKey LIMIT ?",
-        "SELECT * FROM files WHERE folder = ? AND last_modified <= ? AND (last_modified < ? OR (date_taken, fileKey) > (?, ?)) ORDER BY last_modified DESC, date_taken, fileKey LIMIT ?"
+        "SELECT * FROM files INDEXED BY modified_desc WHERE folder = ? ORDER BY last_modified DESC, date_taken, fileKey LIMIT ?",
+        """SELECT * FROM files INDEXED BY modified_desc WHERE folder = ? AND last_modified = ? AND date_taken = ? AND fileKey > ?
+            UNION ALL SELECT * FROM files INDEXED BY modified_desc WHERE folder = ? AND last_modified = ? AND date_taken > ?
+            UNION ALL SELECT * FROM files INDEXED BY modified_desc WHERE folder = ? AND last_modified < ?
+            ORDER BY last_modified DESC, date_taken, fileKey LIMIT ?"""
     )
 }
 
@@ -63,10 +74,10 @@ internal class DatePages(
             val id = last.fileKey
             val limit = MEDIA_PAGE_SIZE + 1
             val args = when (order) {
-                DateOrder.TAKEN -> arrayOf<Any>(folder, taken, id, limit)
-                DateOrder.TAKEN_DESC -> arrayOf<Any>(folder, taken, taken, id, limit)
-                DateOrder.MODIFIED -> arrayOf<Any>(folder, modified, taken, id, limit)
-                DateOrder.MODIFIED_DESC -> arrayOf<Any>(folder, modified, modified, taken, id, limit)
+                DateOrder.TAKEN, DateOrder.TAKEN_DESC ->
+                    arrayOf<Any>(folder, taken, id, folder, taken, limit)
+                DateOrder.MODIFIED, DateOrder.MODIFIED_DESC ->
+                    arrayOf<Any>(folder, modified, taken, id, folder, modified, taken, folder, modified, limit)
             }
             statement = SimpleSQLiteQuery(order.next, args)
         }

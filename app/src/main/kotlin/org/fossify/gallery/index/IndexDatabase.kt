@@ -2,6 +2,8 @@ package org.fossify.gallery.index
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import org.fossify.gallery.models.Directory
 import org.fossify.gallery.models.Medium
 import java.io.File
@@ -21,7 +23,12 @@ data class AlbumRow(
     tableName = "files",
     indices = [
         Index("full_path", unique = true),
-        Index("folder", "filename"), Index("folder", "last_modified"), Index("folder", "date_taken"),
+        Index("folder", "filename"), Index("folder", "date_taken"),
+        // fileKey is SQLite's rowid, the final ascending tie-breaker in every index.
+        Index(value = ["folder", "date_taken"], orders = [Index.Order.ASC, Index.Order.DESC], name = "taken_desc"),
+        Index(value = ["folder", "last_modified", "date_taken"], name = "modified_asc"),
+        Index(value = ["folder", "last_modified", "date_taken"],
+            orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.ASC], name = "modified_desc"),
         Index("media_store_id")
     ]
 )
@@ -106,7 +113,7 @@ abstract class IndexDao {
     @Query("SELECT * FROM files WHERE folder = :folder")
     abstract fun files(folder: String): List<FileRow>
 
-    @Query("SELECT * FROM files WHERE folder IN (:folders)")
+    @Query("SELECT * FROM files WHERE folder IN (:folders) ORDER BY folder, date_taken, fileKey")
     abstract fun filesIn(folders: List<String>): List<FileRow>
 
     @Query("SELECT * FROM files WHERE full_path IN (:paths)")
@@ -163,11 +170,20 @@ abstract class IndexDao {
     }
 }
 
-@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class], version = 1, exportSchema = false)
+@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class], version = 2, exportSchema = false)
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun index(): IndexDao
 
     companion object {
+        private val migration1To2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP INDEX index_files_folder_last_modified")
+                db.execSQL("CREATE INDEX taken_desc ON files(folder ASC, date_taken DESC)")
+                db.execSQL("CREATE INDEX modified_asc ON files(folder, last_modified, date_taken)")
+                db.execSQL("CREATE INDEX modified_desc ON files(folder ASC, last_modified DESC, date_taken ASC)")
+            }
+        }
+
         @Volatile private var resetInProcess = false
         @Volatile private var instance: IndexDatabase? = null
 
@@ -178,6 +194,7 @@ abstract class IndexDatabase : RoomDatabase() {
             instance ?: run {
                 if (!resetInProcess) files(context).recover()
                 Room.databaseBuilder(context.applicationContext, IndexDatabase::class.java, IndexFiles.NAME)
+                    .addMigrations(migration1To2)
                     .build().also { instance = it }
             }
         }

@@ -16,7 +16,7 @@ class MediaPagesTest {
                 assertEquals(2, query.argCount)
                 rows.take(MEDIA_PAGE_SIZE + 1)
             } else {
-                assertEquals(4, query.argCount)
+                assertEquals(6, query.argCount)
                 rows.drop(MEDIA_PAGE_SIZE)
             }
         }

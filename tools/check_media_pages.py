@@ -8,25 +8,29 @@ import tracemalloc
 
 SOURCE = (Path(__file__).resolve().parents[1] / "app/src/main/kotlin/org/fossify/gallery/index/MediaPages.kt").read_text()
 PAGE = int(re.search(r"MEDIA_PAGE_SIZE = (\d+)", SOURCE)[1])
-QUERIES = re.findall(r'"(SELECT \* FROM files WHERE folder = .*?LIMIT [?])"', SOURCE)
-
-
-FIRST, NEXT = QUERIES[:2]
+QUERIES = re.findall(r'"(SELECT [^"]+?LIMIT [?])"', SOURCE)
+MIGRATION = re.findall(r'db.execSQL\("([^"]+)"\)', Path(__file__).resolve().parents[1].joinpath(
+    "app/src/main/kotlin/org/fossify/gallery/index/IndexDatabase.kt").read_text())
 
 
 def check_date_orders(db, original):
+    assert len(QUERIES) == 8
     for mode, (first, next_page) in enumerate(zip(QUERIES[::2], QUERIES[1::2])):
         expected = sorted(original, key=lambda row: row[7 if mode < 2 else 6], reverse=mode % 2 == 1)
-        rows = db.execute(first, ("/a", PAGE + 1)).fetchall()
+        rows, timing = measure(lambda: db.execute(first, ("/a", PAGE + 1)).fetchall())
+        print(len(original), ("taken", "taken desc", "modified", "modified desc")[mode], timing, flush=True)
+        for sql in (first, next_page):
+            plan = db.execute("EXPLAIN QUERY PLAN " + sql, [0] * sql.count("?")).fetchall()
+            assert "SEARCH files" in str(plan) and "TEMP" not in str(plan), plan
         offset = 0
         while rows:
             rows = rows[:PAGE]
             assert rows == expected[offset:offset + PAGE], (mode, offset)
             offset += len(rows)
-            last = rows[-1]
-            key, modified, taken = last[0], last[6], last[7]
-            cursor = [(taken, key), (taken, taken, key), (modified, taken, key), (modified, modified, taken, key)][mode]
-            rows = db.execute(next_page, ("/a", *cursor, PAGE + 1)).fetchall()
+            key, modified, taken = rows[-1][0], rows[-1][6], rows[-1][7]
+            args = ("/a", taken, key, "/a", taken) if mode < 2 else (
+                "/a", modified, taken, key, "/a", modified, taken, "/a", modified)
+            rows = db.execute(next_page, (*args, PAGE + 1)).fetchall()
         assert offset == len(original)
 
 
@@ -53,35 +57,27 @@ def check(count):
             size INTEGER, type INTEGER, video_duration INTEGER, is_favorite INTEGER, deleted_ts INTEGER, media_store_id INTEGER);
         CREATE UNIQUE INDEX by_path ON files(full_path);
         CREATE INDEX by_name ON files(folder, filename);
-        CREATE INDEX by_modified ON files(folder, last_modified);
-        CREATE INDEX by_taken ON files(folder, date_taken);
+        CREATE INDEX index_files_folder_last_modified ON files(folder, last_modified);
+        CREATE INDEX index_files_folder_date_taken ON files(folder, date_taken);
         CREATE INDEX by_store ON files(media_store_id);
     """)
     db.executemany("INSERT INTO files VALUES(NULL, ?, NULL, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?)",
                    (("/a", f"{i}.jpg", f"/a/{i}.jpg", "/a", i % 37, i % 29, i, i) for i in range(count)))
     db.execute("INSERT INTO files(folder, full_path, date_taken) VALUES('/other', '/other/b', 0)")
-    if count == 10000:
-        print("SQLite", sqlite3.sqlite_version)
-        for sql, args in [(FIRST, ("/a", PAGE + 1)), (NEXT, ("/a", 0, 1, PAGE + 1))]:
-            plan = db.execute("EXPLAIN QUERY PLAN " + sql, args).fetchall()
-            print(plan)
-            assert "by_taken" in str(plan) and "TEMP" not in str(plan)
-    expected, legacy = measure(lambda: sorted(db.execute("SELECT * FROM files WHERE folder IN (?)", ("/a",)), key=lambda r: r[7]))
-    if count == 10000:
-        assert len(QUERIES) == 8
-        check_date_orders(db, expected)
-    rows, first = measure(lambda: db.execute(FIRST, ("/a", PAGE + 1)).fetchall())
-    print(count, "legacy", legacy, "first", first, flush=True)
-    offset = 0
-    while rows:
-        rows = rows[:PAGE]
-        assert rows == expected[offset:offset + PAGE]
-        offset += len(rows)
-        rows = db.execute(NEXT, ("/a", rows[-1][7], rows[-1][0], PAGE + 1)).fetchall()
-    assert offset == count
+    # Upgrade a populated v1 database using the app's migration statements.
+    assert len(MIGRATION) == 4
+    with db:
+        for statement in MIGRATION:
+            db.execute(statement)
+    expected, legacy = measure(lambda: sorted(db.execute(
+        "SELECT * FROM files WHERE folder = ? ORDER BY date_taken, fileKey", ("/a",)), key=lambda r: r[7]))
+    assert len(expected) == count and sum(row[0] for row in expected) == count * (count + 1) // 2
+    print(count, "legacy", legacy, flush=True)
+    check_date_orders(db, expected)
     db.close()
 
 
 if __name__ == "__main__":
+    print("SQLite", sqlite3.sqlite_version)
     for size in (10000, 100000, 500000):
         check(size)
