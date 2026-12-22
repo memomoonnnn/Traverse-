@@ -19,12 +19,10 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.GestureDetector
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.RelativeLayout
 import android.widget.SeekBar
@@ -91,7 +89,6 @@ import org.fossify.gallery.helpers.ROTATE_BY_DEVICE_ROTATION
 import org.fossify.gallery.helpers.ROTATE_BY_SYSTEM_SETTING
 import org.fossify.gallery.helpers.SHOW_NEXT_ITEM
 import org.fossify.gallery.helpers.SHOW_PREV_ITEM
-import org.fossify.gallery.helpers.VideoGestureCallbacks
 import org.fossify.gallery.helpers.VideoGestureHelper
 import org.fossify.gallery.helpers.VideoScrubber
 import org.fossify.gallery.helpers.VideoSeekGesture
@@ -104,7 +101,6 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     TextureView.SurfaceTextureListener, PlaybackSpeedListener {
     companion object {
         private const val UPDATE_INTERVAL_MS = 250L
-        private const val TOUCH_SLOP_DIVIDER = 3
     }
 
     private var mIsFullscreen = false
@@ -142,7 +138,6 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     )
 
     private var mIgnoreCloseDown = false
-    private var mTouchSlop = 0
     private var mOriginalBrightness: Float? = null
     private lateinit var mPlaybackSpeedPill: TextView
     private lateinit var videoGestureHelper: VideoGestureHelper
@@ -159,20 +154,12 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         super.onCreate(savedInstanceState)
         setContentView(binding.root)
         mPlaybackSpeedPill = binding.playbackSpeedPill
-        mTouchSlop = (ViewConfiguration.get(this).scaledTouchSlop) / TOUCH_SLOP_DIVIDER
         videoGestureHelper = VideoGestureHelper(
-            touchSlop = mTouchSlop,
-            callbacks = VideoGestureCallbacks(
-                isPlaying = { mIsPlaying },
-                getCurrentSpeed = { config.playbackSpeed },
-                setPlaybackSpeed = { speed ->
-                    mExoPlayer?.setPlaybackSpeed(speed) // Set to 2x speed
-                    updatePlaybackSpeed(speed)
-                },
-                showPill = { mPlaybackSpeedPill.fadeIn() },
-                hidePill = { mPlaybackSpeedPill.fadeOut() },
-                performHaptic = { contentHolder.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) },
-                disallowParentIntercept = { contentHolder.parent.requestDisallowInterceptTouchEvent(true) })
+            host = contentHolder,
+            pill = mPlaybackSpeedPill,
+            isPlaying = { mIsPlaying },
+            getCurrentSpeed = { mExoPlayer?.playbackParameters?.speed ?: config.playbackSpeed },
+            setPlaybackSpeed = ::updatePlaybackSpeed
         )
         setupEdgeToEdge(
             padBottomSystem = listOf(binding.bottomVideoTimeHolder.root),
@@ -529,6 +516,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun pauseVideo() {
+        videoGestureHelper.stop()
         binding.bottomVideoTimeHolder.videoTogglePlayPause.setImageResource(org.fossify.commons.R.drawable.ic_play_outline_vector)
         if (mExoPlayer == null) {
             return
@@ -649,11 +637,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun toggleFullscreen() {
-        if (!videoGestureHelper.wasLongPressHandled()) {
-            fullscreenToggled(!mIsFullscreen)
-        } else {
-            videoGestureHelper.updateLongPressHandled()
-        }
+        if (!videoGestureHelper.consumeLongPress()) fullscreenToggled(!mIsFullscreen)
     }
 
     private fun fullscreenToggled(isFullScreen: Boolean) {

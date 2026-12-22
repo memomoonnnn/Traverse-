@@ -185,6 +185,10 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getFloat(PLAYBACK_SPEED, 1f)
         set(playbackSpeed) = prefs.edit().putFloat(PLAYBACK_SPEED, playbackSpeed).apply()
 
+    var videoHoldSpeed: Float
+        get() = VideoHoldSpeed.normalize(prefs.getFloat(VIDEO_HOLD_SPEED, VideoHoldSpeed.MIN))
+        set(value) = prefs.edit().putFloat(VIDEO_HOLD_SPEED, VideoHoldSpeed.normalize(value)).apply()
+
     var playbackSpeedProgress: Int
         get() = prefs.getInt(PLAYBACK_SPEED_PROGRESS, -1)
         set(playbackSpeedProgress) = prefs.edit().putInt(PLAYBACK_SPEED_PROGRESS, playbackSpeedProgress).apply()

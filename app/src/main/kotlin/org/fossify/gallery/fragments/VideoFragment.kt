@@ -11,13 +11,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.util.DisplayMetrics
 import android.view.GestureDetector
-import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
@@ -82,6 +80,7 @@ import org.fossify.gallery.helpers.EXOPLAYER_MIN_BUFFER_MS
 import org.fossify.gallery.helpers.FAST_FORWARD_VIDEO_MS
 import org.fossify.gallery.helpers.MEDIUM
 import org.fossify.gallery.helpers.SHOULD_INIT_FRAGMENT
+import org.fossify.gallery.helpers.VideoGestureHelper
 import org.fossify.gallery.helpers.displayAspectRatio
 import org.fossify.gallery.helpers.fitVideo
 import org.fossify.gallery.interfaces.PlaybackSpeedListener
@@ -90,16 +89,12 @@ import org.fossify.gallery.views.MediaSideScroll
 import java.io.File
 import java.io.FileInputStream
 import java.text.DecimalFormat
-import kotlin.math.abs
 
 class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     SeekBar.OnSeekBarChangeListener, PlaybackSpeedListener {
     companion object {
         private const val PROGRESS = "progress"
         private const val UPDATE_INTERVAL_MS = 250L
-        private const val TOUCH_HOLD_DURATION_MS = 500L
-        private const val TOUCH_HOLD_SPEED_MULTIPLIER = 2.0f
-        private const val TOUCH_SLOP_DIVIDER = 3
     }
 
     private var mIsFullscreen = false
@@ -127,21 +122,9 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     private var mStoredBottomActions = true
     private var mStoredExtendedDetails = 0
     private var mStoredRememberLastVideoPosition = false
-    private var mOriginalPlaybackSpeed = 1f
-    private var mIsLongPressActive = false
     private var mHasAudio = true
 
-    private val mTouchHoldRunnable = Runnable {
-        mView.parent.requestDisallowInterceptTouchEvent(true)
-        // This code runs after the delay, only if the user is still holding down.
-        mIsLongPressActive = true
-        mOriginalPlaybackSpeed = mExoPlayer?.playbackParameters?.speed ?: mConfig.playbackSpeed
-        mView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        updatePlaybackSpeed(TOUCH_HOLD_SPEED_MULTIPLIER)
-
-        mPlaybackSpeedPill.fadeIn()
-    }
-
+    private lateinit var videoGestureHelper: VideoGestureHelper
     private lateinit var mTimeHolder: View
     private lateinit var mBrightnessSideScroll: MediaSideScroll
     private lateinit var mVolumeSideScroll: MediaSideScroll
@@ -154,9 +137,6 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     private lateinit var mPlayPauseButton: ImageView
     private lateinit var mSeekBar: SeekBar
     private lateinit var mPlaybackSpeedPill: TextView
-    private var mTouchSlop = 0
-    private var mInitialX = 0f
-    private var mInitialY = 0f
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -169,7 +149,6 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
         mMedium = arguments.getSerializable(MEDIUM) as Medium
         mConfig = context.config
-        mTouchSlop = (ViewConfiguration.get(context).scaledTouchSlop) / TOUCH_SLOP_DIVIDER
         binding = PagerVideoItemBinding.inflate(inflater, container, false).apply {
             panoramaOutline.setOnClickListener { openPanorama() }
             bottomVideoTimeHolder.videoCurrTime.setOnClickListener { skip(false) }
@@ -195,6 +174,13 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
             mSeekBar = bottomVideoTimeHolder.videoSeekbar
             mPlaybackSpeedPill = playbackSpeedPill
+            videoGestureHelper = VideoGestureHelper(
+                host = root,
+                pill = mPlaybackSpeedPill,
+                isPlaying = { mIsPlaying },
+                getCurrentSpeed = { mExoPlayer?.playbackParameters?.speed ?: mConfig.playbackSpeed },
+                setPlaybackSpeed = this@VideoFragment::updatePlaybackSpeed
+            )
             mSeekBar.setOnSeekBarChangeListener(this@VideoFragment)
             // adding an empty click listener just to avoid ripple animation at toggling fullscreen
             mSeekBar.setOnClickListener { }
@@ -204,10 +190,10 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
             mBrightnessSideScroll = videoBrightnessController
             mVolumeSideScroll = videoVolumeController
             mBrightnessSideScroll.onVerticalScroll = {
-                mTimerHandler.removeCallbacks(mTouchHoldRunnable)
+                videoGestureHelper.cancelPending()
             }
             mVolumeSideScroll.onVerticalScroll = {
-                mTimerHandler.removeCallbacks(mTouchHoldRunnable)
+                videoGestureHelper.cancelPending()
             }
             mTextureView = videoSurface
             mTextureView.surfaceTextureListener = this@VideoFragment
@@ -246,8 +232,8 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
                 if (videoSurfaceFrame.controller.state.zoom == 1f) {
                     handleEvent(event)
                 }
-                handleTouchHoldEvent(event)
-                if (mIsLongPressActive) {
+                videoGestureHelper.onTouchEvent(event)
+                if (videoGestureHelper.isLongPressActive) {
                     return@setOnTouchListener true
                 }
 
@@ -831,6 +817,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
     }
 
     private fun pauseVideo() {
+        if (::videoGestureHelper.isInitialized) videoGestureHelper.stop()
         if (mExoPlayer == null) {
             return
         }
@@ -956,45 +943,6 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
         mTextureView.updateLayoutParams {
             width = bounds.width
             height = bounds.height
-        }
-    }
-
-    private fun handleTouchHoldEvent(event: MotionEvent) {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (mIsPlaying && event.pointerCount == 1) {
-                    mInitialX = event.x
-                    mInitialY = event.y
-                    mTimerHandler.postDelayed(mTouchHoldRunnable, TOUCH_HOLD_DURATION_MS)
-                }
-            }
-
-            MotionEvent.ACTION_MOVE -> {
-                val deltaX = abs(event.x - mInitialX)
-                val deltaY = abs(event.y - mInitialY)
-                if (!mIsLongPressActive && (deltaX > mTouchSlop || deltaY > mTouchSlop)) {
-                    mTimerHandler.removeCallbacks(mTouchHoldRunnable)
-                }
-            }
-
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                if (!mIsLongPressActive) {
-                    mTimerHandler.removeCallbacks(mTouchHoldRunnable)
-                }
-            }
-
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                mTimerHandler.removeCallbacks(mTouchHoldRunnable)
-                stopHoldSpeedMultiplierGesture()
-            }
-        }
-    }
-
-    private fun stopHoldSpeedMultiplierGesture() {
-        if (mIsLongPressActive) {
-            updatePlaybackSpeed(mOriginalPlaybackSpeed)
-            mIsLongPressActive = false
-            mPlaybackSpeedPill.fadeOut()
         }
     }
 }

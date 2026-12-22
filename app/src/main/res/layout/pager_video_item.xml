@@ -19,7 +19,7 @@
         android:paddingTop="@dimen/list_item_padding_vertical"
         android:paddingEnd="@dimen/list_item_padding_horizontal"
         android:paddingBottom="@dimen/list_item_padding_vertical"
-        android:text="@string/playback_speed_display_text"
+        tools:text="3.5× >>"
         android:textColor="@android:color/white"
         android:textSize="@dimen/list_secondary_text_size"
         android:textStyle="bold"

@@ -2,92 +2,82 @@ package org.fossify.gallery.helpers
 
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.widget.TextView
+import org.fossify.commons.extensions.fadeIn
+import org.fossify.commons.extensions.fadeOut
+import org.fossify.gallery.R
+import org.fossify.gallery.extensions.config
 import kotlin.math.abs
 
-data class VideoGestureCallbacks(
-    val isPlaying: () -> Boolean,
-    val getCurrentSpeed: () -> Float,
-    val setPlaybackSpeed: (Float) -> Unit,
-    val showPill: () -> Unit,
-    val hidePill: () -> Unit,
-    val performHaptic: () -> Unit,
-    val disallowParentIntercept: () -> Unit
-)
-
-class VideoGestureHelper(
-    private val touchSlop: Int,
-    private val callbacks: VideoGestureCallbacks
+internal class VideoGestureHelper(
+    private val host: View,
+    private val pill: TextView,
+    private val isPlaying: () -> Boolean,
+    private val getCurrentSpeed: () -> Float,
+    private val setPlaybackSpeed: (Float) -> Unit
 ) {
-    companion object {
-        private const val TOUCH_HOLD_DURATION_MS = 500L
-        private const val TOUCH_HOLD_SPEED_MULTIPLIER = 2.0f
-    }
-
     private val handler = Handler(Looper.getMainLooper())
-
+    private val touchSlop = ViewConfiguration.get(host.context).scaledTouchSlop / 3
     private var initialX = 0f
     private var initialY = 0f
-    private var originalSpeed = 1f
-    internal var isLongPressActive = false
-    private var wasLongPressHandled = false
+    private var originalSpeed: Float? = null
+    private var handled = false
+    val isLongPressActive get() = originalSpeed != null
 
     private val touchHoldRunnable = Runnable {
-        if (callbacks.isPlaying()) {
-            callbacks.disallowParentIntercept()
-            isLongPressActive = true
-            originalSpeed = callbacks.getCurrentSpeed()
-            callbacks.performHaptic()
-            callbacks.setPlaybackSpeed(TOUCH_HOLD_SPEED_MULTIPLIER)
-            callbacks.showPill()
-        }
+        if (!isPlaying() || isLongPressActive) return@Runnable
+        host.parent?.requestDisallowInterceptTouchEvent(true)
+        originalSpeed = getCurrentSpeed()
+        host.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        // 长按使用固定目标倍速，不叠加普通倍速，也不覆盖普通播放设置。
+        val speed = host.context.config.videoHoldSpeed
+        setPlaybackSpeed(speed)
+        pill.text = host.context.getString(R.string.playback_speed_display_text, VideoHoldSpeed.label(speed))
+        pill.fadeIn()
     }
 
     fun onTouchEvent(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (callbacks.isPlaying() && event.pointerCount == 1) {
+                handled = false
+                if (isPlaying() && event.pointerCount == 1) {
                     initialX = event.x
                     initialY = event.y
-                    handler.postDelayed(touchHoldRunnable, TOUCH_HOLD_DURATION_MS)
+                    handler.postDelayed(touchHoldRunnable, 500L)
                 }
             }
 
             MotionEvent.ACTION_MOVE -> {
-                val dx = abs(event.x - initialX)
-                val dy = abs(event.y - initialY)
-                if (!isLongPressActive && (dx > touchSlop || dy > touchSlop)) {
-                    handler.removeCallbacks(touchHoldRunnable)
+                if (abs(event.x - initialX) > touchSlop || abs(event.y - initialY) > touchSlop) {
+                    cancelPending()
                 }
             }
 
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                if (!isLongPressActive) {
-                    handler.removeCallbacks(touchHoldRunnable)
-                }
-            }
-
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_CANCEL -> {
-                handler.removeCallbacks(touchHoldRunnable)
-                stop()
-            }
+            MotionEvent.ACTION_POINTER_DOWN -> cancelPending()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stop()
         }
     }
 
-    fun wasLongPressHandled() = wasLongPressHandled
+    fun cancelPending() {
+        handler.removeCallbacks(touchHoldRunnable)
+    }
 
-    fun updateLongPressHandled() {
-        wasLongPressHandled = false
+    fun consumeLongPress(): Boolean {
+        val result = handled
+        handled = false
+        return result
     }
 
     fun stop() {
-        if (isLongPressActive) {
-            wasLongPressHandled = true
-            callbacks.setPlaybackSpeed(originalSpeed)
-            isLongPressActive = false
-            callbacks.hidePill()
-        }
+        cancelPending()
+        val speed = originalSpeed ?: return
+        originalSpeed = null
+        handled = true
+        setPlaybackSpeed(speed)
+        pill.fadeOut()
     }
-
 }

@@ -3,6 +3,7 @@ package org.fossify.gallery.activities
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -186,6 +187,7 @@ class SettingsActivity : SimpleActivity() {
         setupRememberLastVideo()
         setupLoopVideos()
         setupOpenVideosOnSeparateScreen()
+        setupVideoHoldSpeed()
         setupOnVideoTap()
         setupMaxBrightness()
         setupUltraHdrRendering()
@@ -439,6 +441,28 @@ class SettingsActivity : SimpleActivity() {
         binding.settingsOpenVideosOnSeparateScreenHolder.setOnClickListener {
             binding.settingsOpenVideosOnSeparateScreen.toggle()
             config.gestureVideoPlayer = binding.settingsOpenVideosOnSeparateScreen.isChecked
+        }
+    }
+
+    private fun setupVideoHoldSpeed() {
+        val settings = config
+        binding.settingsVideoHoldSpeed.apply {
+            clearOnChangeListeners()
+            valueFrom = VideoHoldSpeed.MIN
+            valueTo = VideoHoldSpeed.MAX
+            stepSize = VideoHoldSpeed.STEP
+            value = settings.videoHoldSpeed
+            val tint = ColorStateList.valueOf(getProperPrimaryColor())
+            thumbTintList = tint
+            trackActiveTintList = tint
+            setLabelFormatter(VideoHoldSpeed::label)
+            binding.settingsVideoHoldSpeedValue.text = VideoHoldSpeed.label(value)
+            addOnChangeListener { _, speed, fromUser ->
+                if (fromUser) {
+                    settings.videoHoldSpeed = speed
+                    binding.settingsVideoHoldSpeedValue.text = VideoHoldSpeed.label(speed)
+                }
+            }
         }
     }
 
@@ -1058,6 +1082,7 @@ class SettingsActivity : SimpleActivity() {
                 put(REMEMBER_LAST_VIDEO_POSITION, config.rememberLastVideoPosition)
                 put(LOOP_VIDEOS, config.loopVideos)
                 put(GESTURE_VIDEO_PLAYER, config.gestureVideoPlayer)
+                put(VIDEO_HOLD_SPEED, config.videoHoldSpeed)
                 put(VIDEO_PLAYER_TYPE, config.videoPlayerType)
                 put(ALLOW_VIDEO_GESTURES, config.allowVideoGestures)
                 put(ANIMATE_GIFS, config.animateGifs)
@@ -1204,6 +1229,7 @@ class SettingsActivity : SimpleActivity() {
                 REMEMBER_LAST_VIDEO_POSITION -> config.rememberLastVideoPosition = value.toBoolean()
                 LOOP_VIDEOS -> config.loopVideos = value.toBoolean()
                 GESTURE_VIDEO_PLAYER -> config.gestureVideoPlayer = value.toBoolean()
+                VIDEO_HOLD_SPEED -> value.toString().toFloatOrNull()?.takeIf { it.isFinite() }?.let { config.videoHoldSpeed = it }
                 VIDEO_PLAYER_TYPE -> config.videoPlayerType = value.toInt()
                 ALLOW_VIDEO_GESTURES -> config.allowVideoGestures = value.toBoolean()
                 ANIMATE_GIFS -> config.animateGifs = value.toBoolean()
