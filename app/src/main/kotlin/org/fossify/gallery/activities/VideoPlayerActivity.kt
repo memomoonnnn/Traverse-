@@ -16,6 +16,7 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -92,6 +93,7 @@ import org.fossify.gallery.helpers.SHOW_NEXT_ITEM
 import org.fossify.gallery.helpers.SHOW_PREV_ITEM
 import org.fossify.gallery.helpers.VideoGestureCallbacks
 import org.fossify.gallery.helpers.VideoGestureHelper
+import org.fossify.gallery.helpers.VideoScrubber
 import org.fossify.gallery.helpers.displayAspectRatio
 import org.fossify.gallery.helpers.fitVideo
 import org.fossify.gallery.helpers.videoSeekTarget
@@ -101,7 +103,6 @@ import java.text.DecimalFormat
 open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeListener,
     TextureView.SurfaceTextureListener, PlaybackSpeedListener {
     companion object {
-        private const val PLAY_WHEN_READY_DRAG_DELAY = 100L
         private const val UPDATE_INTERVAL_MS = 250L
         private const val TOUCH_SLOP_DIVIDER = 3
     }
@@ -109,7 +110,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private var mIsFullscreen = false
     private var mIsPlaying = false
     private var mWasVideoStarted = false
-    private var mIsDragged = false
+    private var mWasPrepared = false
     private var mIsOrientationLocked = false
     private var mHasAudio = true
     private var mScreenWidth = 0
@@ -119,14 +120,21 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private var mTouchDownX = 0f
     private var mTouchDownY = 0f
     private var mTouchDownTime = 0L
-    private var mProgressAtDown = 0L
+    private var mProgressAtDown: Long? = null
     private var mCloseDownThreshold = 100f
 
     private var mUri: Uri? = null
     private var mExoPlayer: ExoPlayer? = null
     private var mVideoAspectRatio: Float? = null
     private var mTimerHandler = Handler()
-    private var mPlayWhenReadyHandler = Handler()
+    private val scrubber = VideoScrubber(
+        nowMs = SystemClock::uptimeMillis,
+        postFrame = { binding.root.postOnAnimation(it) },
+        removeFrame = { binding.root.removeCallbacks(it) },
+        setScrubbing = { mExoPlayer?.setScrubbingModeEnabled(it) },
+        display = ::displayPosition,
+        seek = { mExoPlayer?.seekTo(it) }
+    )
 
     private var mIgnoreCloseDown = false
     private var mTouchSlop = 0
@@ -184,6 +192,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     override fun onPause() {
         super.onPause()
         pauseVideo()
+        finishScrubbing()
 
         if (config.rememberLastVideoPosition && mWasVideoStarted) {
             saveVideoProgress()
@@ -191,14 +200,13 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     override fun onDestroy() {
+        mTimerHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
         if (!isChangingConfigurations) {
             pauseVideo()
             binding.bottomVideoTimeHolder.videoCurrTime.text = 0.getFormattedDuration()
             releaseExoPlayer()
             binding.bottomVideoTimeHolder.videoSeekbar.progress = 0
-            mTimerHandler.removeCallbacksAndMessages(null)
-            mPlayWhenReadyHandler.removeCallbacksAndMessages(null)
         }
     }
 
@@ -236,6 +244,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        finishScrubbing()
         setVideoSize()
         initTimeHolder()
         binding.videoSurfaceFrame.onGlobalLayout {
@@ -272,6 +281,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
             insets
         }
         initTimeHolder()
+        setupTimer()
 
         showSystemUI()
         window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
@@ -423,16 +433,15 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 @Player.DiscontinuityReason reason: Int
             ) {
                 // Reset progress views when video loops.
-                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
-                    binding.bottomVideoTimeHolder.videoSeekbar.progress = 0
-                    binding.bottomVideoTimeHolder.videoCurrTime.text = 0.getFormattedDuration()
+                if (!scrubber.active && reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    displayPosition(0)
                 }
             }
 
             override fun onPlaybackStateChanged(@Player.State playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_READY -> videoPrepared()
-                    Player.STATE_ENDED -> videoCompleted()
+                    Player.STATE_ENDED -> if (!scrubber.active) videoCompleted()
                 }
             }
 
@@ -462,7 +471,9 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun videoPrepared() {
-        if (!mWasVideoStarted) {
+        // 暂停状态下拖动也会再次进入 READY，不能重放上次保存的位置。
+        if (!mWasPrepared) {
+            mWasPrepared = true
             binding.bottomVideoTimeHolder.videoTogglePlayPause.beVisible()
             binding.bottomVideoTimeHolder.videoPlaybackSpeed.beVisible()
             binding.bottomVideoTimeHolder.videoToggleMute.beVisible()
@@ -519,9 +530,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         }
 
         mIsPlaying = false
-        if (!didVideoEnd()) {
-            mExoPlayer?.playWhenReady = false
-        }
+        mExoPlayer?.playWhenReady = false
 
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -554,8 +563,16 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
 
     private fun setPosition(milliseconds: Long) {
         mExoPlayer?.seekTo(milliseconds)
+        displayPosition(milliseconds)
+    }
+
+    private fun displayPosition(milliseconds: Long) {
+        val previous = mCurrTime
+        mCurrTime = milliseconds
         binding.bottomVideoTimeHolder.videoSeekbar.progress = milliseconds.toInt()
-        binding.bottomVideoTimeHolder.videoCurrTime.text = milliseconds.getFormattedDuration()
+        if (previous / 1000 != milliseconds / 1000) {
+            binding.bottomVideoTimeHolder.videoCurrTime.text = milliseconds.getFormattedDuration()
+        }
     }
 
     private fun setLastVideoSavedPosition() {
@@ -635,6 +652,8 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun fullscreenToggled(isFullScreen: Boolean) {
+        // 隐藏进度条会移除监听器，此后无法再收到松手回调。
+        if (isFullScreen && scrubber.active && mProgressAtDown == null) finishScrubbing()
         mIsFullscreen = isFullScreen
         if (isFullScreen) {
             hideSystemUI()
@@ -658,6 +677,7 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
             it.animate().alpha(newAlpha).start()
         }
         binding.bottomVideoTimeHolder.videoSeekbar.setOnSeekBarChangeListener(if (mIsFullscreen) null else this)
+        if (mIsFullscreen && scrubber.active) showScrubControls(true)
         arrayOf(
             binding.bottomVideoTimeHolder.videoPrevFile,
             binding.bottomVideoTimeHolder.videoNextFile,
@@ -705,22 +725,18 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun initTimeHolder() {
-        binding.bottomVideoTimeHolder.videoSeekbar.setOnSeekBarChangeListener(this)
+        binding.bottomVideoTimeHolder.videoSeekbar.setOnSeekBarChangeListener(if (mIsFullscreen) null else this)
         binding.bottomVideoTimeHolder.videoSeekbar.max = mDuration.toInt()
         binding.bottomVideoTimeHolder.videoDuration.text = mDuration.getFormattedDuration()
         binding.bottomVideoTimeHolder.videoCurrTime.text = mCurrTime.getFormattedDuration()
         applyProperHorizontalInsets(binding.bottomVideoTimeHolder.videoTimeHolder)
-        setupTimer()
     }
 
     private fun setupTimer() {
         runOnUiThread(object : Runnable {
             override fun run() {
-                if (mExoPlayer != null && !mIsDragged && mIsPlaying) {
-                    mCurrTime = mExoPlayer!!.currentPosition
-                    binding.bottomVideoTimeHolder.videoSeekbar.progress = mCurrTime.toInt()
-                    binding.bottomVideoTimeHolder.videoCurrTime.text =
-                        mCurrTime.getFormattedDuration()
+                if (!scrubber.active && mIsPlaying) {
+                    mExoPlayer?.let { displayPosition(it.currentPosition) }
                 }
 
                 mTimerHandler.postDelayed(this, UPDATE_INTERVAL_MS)
@@ -743,38 +759,37 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private fun handleEvent(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                mIgnoreCloseDown = false
                 mTouchDownX = event.rawX
                 mTouchDownY = event.rawY
                 mTouchDownTime = System.currentTimeMillis()
-                mProgressAtDown = mExoPlayer?.currentPosition ?: return
+                mProgressAtDown = mExoPlayer?.currentPosition?.takeIf { mDuration > 0 && !scrubber.active }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 mIgnoreCloseDown = true
+                finishScrubbing()
             }
+
             MotionEvent.ACTION_MOVE -> {
+                val start = mProgressAtDown ?: return
                 val diffX = event.rawX - mTouchDownX
                 val diffY = event.rawY - mTouchDownY
-
-                if (mIsDragged || (Math.abs(diffX) > mDragThreshold && Math.abs(diffX) > Math.abs(
-                        diffY
-                    )) && binding.videoSurfaceFrame.controller.state.zoom == 1f
-                ) {
-                    val target = videoSeekTarget(mProgressAtDown, mDuration, diffX, mScreenWidth) ?: return
-                    if (!mIsDragged) {
-                        arrayOf(
-                            binding.bottomVideoTimeHolder.videoCurrTime,
-                            binding.bottomVideoTimeHolder.videoSeekbar,
-                            binding.bottomVideoTimeHolder.videoDuration,
-                        ).forEach {
-                            it.animate().alpha(1f).start()
-                        }
-                    }
+                val target = videoSeekTarget(start, mDuration, diffX, mScreenWidth) ?: return
+                if (!scrubber.active) {
+                    if (Math.abs(diffX) <= mDragThreshold || Math.abs(diffX) <= Math.abs(diffY) ||
+                        binding.videoSurfaceFrame.controller.state.zoom != 1f
+                    ) return
                     mIgnoreCloseDown = true
-                    mIsDragged = true
-                    setPosition(target)
-                    resetPlayWhenReady()
+                    scrubber.begin()
+                    if (mIsFullscreen) showScrubControls(true)
                 }
+                scrubber.move(target)
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                mIgnoreCloseDown = false
+                finishScrubbing()
             }
 
             MotionEvent.ACTION_UP -> {
@@ -790,24 +805,26 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 }
 
                 mIgnoreCloseDown = false
-                if (mIsDragged) {
-                    if (mIsFullscreen) {
-                        arrayOf(
-                            binding.bottomVideoTimeHolder.videoCurrTime,
-                            binding.bottomVideoTimeHolder.videoSeekbar,
-                            binding.bottomVideoTimeHolder.videoDuration,
-                        ).forEach {
-                            it.animate().alpha(0f).start()
-                        }
-                    }
-
-                    if (!mIsPlaying) {
-                        mPlayWhenReadyHandler.removeCallbacksAndMessages(null)
-                    }
-                }
-                mIsDragged = false
+                val target = mProgressAtDown?.let { videoSeekTarget(it, mDuration, -diffX, mScreenWidth) }
+                finishScrubbing(target)
             }
         }
+    }
+
+    private fun showScrubControls(visible: Boolean) {
+        binding.bottomVideoTimeHolder.apply {
+            arrayOf(videoCurrTime, videoSeekbar, videoDuration).forEach {
+                it.animate().alpha(if (visible) 1f else 0f).start()
+            }
+        }
+    }
+
+    private fun finishScrubbing(target: Long? = null) {
+        mProgressAtDown = null
+        if (!scrubber.active) return
+        scrubber.finish(target)
+        if (mIsFullscreen) showScrubControls(false)
+        if (mExoPlayer?.playbackState == Player.STATE_ENDED) videoCompleted()
     }
 
     private fun handleNextFile() {
@@ -826,16 +843,6 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         finish()
     }
 
-    private fun resetPlayWhenReady() {
-        mExoPlayer?.playWhenReady = false
-        mPlayWhenReadyHandler.removeCallbacksAndMessages(null)
-        mPlayWhenReadyHandler.postDelayed({
-            if (mIsPlaying) {
-                mExoPlayer?.playWhenReady = true
-            }
-        }, PLAY_WHEN_READY_DRAG_DELAY)
-    }
-
     private fun releaseExoPlayer() {
         mExoPlayer?.apply {
             stop()
@@ -845,27 +852,20 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-        if (mExoPlayer != null && fromUser) {
-            setPosition(progress.toLong())
-            resetPlayWhenReady()
-        }
+        if (!fromUser || mExoPlayer == null || mDuration <= 0) return
+        // 键盘和无障碍操作可以直接调整进度，不一定产生拖动开始和结束事件。
+        if (scrubber.active) scrubber.move(progress.toLong()) else setPosition(progress.toLong())
     }
 
     override fun onStartTrackingTouch(seekBar: SeekBar?) {
-        mIsDragged = true
+        if (mExoPlayer != null && mDuration > 0) {
+            mProgressAtDown = null
+            scrubber.begin()
+        }
     }
 
     override fun onStopTrackingTouch(seekBar: SeekBar?) {
-        if (mExoPlayer == null)
-            return
-
-        if (mIsPlaying) {
-            mExoPlayer!!.playWhenReady = true
-        } else {
-            mPlayWhenReadyHandler.removeCallbacksAndMessages(null)
-        }
-
-        mIsDragged = false
+        finishScrubbing(seekBar?.progress?.toLong())
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
