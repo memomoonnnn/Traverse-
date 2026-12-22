@@ -183,6 +183,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         binding.mediaGrid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                thumbnailStats?.scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
+            }
+
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 loadVisiblePages()
                 getMediaAdapter()?.preload(recyclerView, dx, dy)
@@ -216,7 +220,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onResume() {
         super.onResume()
-        thumbnailStats = ThumbnailStats().also { it.start(window) }
+        thumbnailStats = ThumbnailStats().apply {
+            scrolling = binding.mediaGrid.scrollState != RecyclerView.SCROLL_STATE_IDLE
+            start(window)
+        }
         getMediaAdapter()?.stats = thumbnailStats
         updateMenuColors()
         if (mStoredAnimateGifs != config.animateGifs) {
