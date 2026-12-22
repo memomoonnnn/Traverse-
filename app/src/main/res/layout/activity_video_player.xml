@@ -60,14 +60,13 @@
         android:contentDescription="@null"
         android:minHeight="@dimen/default_status_action_height" />
 
-    <TextView
+    <View
         android:id="@+id/video_bottom_gradient"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_alignTop="@+id/video_time_holder"
-        android:layout_alignParentBottom="true"
-        android:background="@drawable/gradient_background"
-        tools:ignore="UnknownIdInLayout" />
+        android:layout_height="0dp"
+        android:layout_alignTop="@id/bottom_video_time_holder"
+        android:layout_alignBottom="@id/bottom_video_time_holder"
+        android:background="@drawable/gradient_background" />
 
     <include
         android:id="@+id/bottom_video_time_holder"
