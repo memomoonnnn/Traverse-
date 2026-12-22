@@ -156,7 +156,11 @@
     <string name="loop_videos">循环播放视频</string>
     <string name="animate_gifs">GIF 动图的缩略图显示为动画</string>
     <string name="max_brightness">全屏时将屏幕调到最大亮度</string>
-    <string name="crop_thumbnails">裁剪缩略图为正方形</string>
+    <string name="media_thumbnail_ratio">相册内缩略图比例</string>
+    <string name="thumbnail_square">正方形 %1$s</string>
+    <string name="thumbnail_portrait">竖向 %1$s</string>
+    <string name="thumbnail_landscape">横向 %1$s</string>
+    <string name="crop_thumbnails">裁剪缩略图以填满网格</string>
     <string name="show_thumbnail_video_duration">显示视频时长</string>
     <string name="screen_rotation_by">全屏时文件的旋转方向</string>
     <string name="screen_rotation_system_setting">跟随系统设置</string>

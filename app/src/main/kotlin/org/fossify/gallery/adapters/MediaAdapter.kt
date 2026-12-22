@@ -104,6 +104,7 @@ import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import org.fossify.gallery.models.ThumbnailSection
+import org.fossify.gallery.views.MediaGridItem
 
 class MediaAdapter(
     activity: BaseSimpleActivity,
@@ -138,7 +139,9 @@ class MediaAdapter(
 
     private val hasOTGConnected = activity.hasOTGConnected()
 
-    private var scrollHorizontally = config.scrollHorizontally
+    internal val gridRatio = if (isListViewType) null else config.mediaThumbnailRatio
+    private val scrollHorizontally = config.scrollHorizontally
+    private val itemPadding = config.thumbnailSpacing.takeIf { it <= 1 } ?: 0
     private var animateGifs = config.animateGifs
     private var cropThumbnails = config.cropThumbnails
     private var displayFilenames = config.displayFileNames
@@ -172,7 +175,16 @@ class MediaAdapter(
                 }
             }
         }
-        return createViewHolder(binding.root)
+        val root = binding.root
+        if (viewType != ITEM_SECTION) {
+            root.setPadding(itemPadding, itemPadding, itemPadding, itemPadding)
+        }
+        // 未加载的分页占位项会跳过绑定，也要与可见图片使用相同的尺寸。
+        if (root is MediaGridItem) {
+            root.ratio = checkNotNull(gridRatio)
+            root.horizontal = scrollHorizontally
+        }
+        return createViewHolder(root)
     }
 
     override fun onBindViewHolder(holder: MyRecyclerViewAdapter.ViewHolder, position: Int) {
@@ -766,14 +778,6 @@ class MediaAdapter(
     private fun setupThumbnail(view: View, medium: Medium, position: Int) {
         val isSelected = selectedKeys.isNotEmpty() && getItemSelectionKey(position) in selectedKeys
         bindItem(view, medium).apply {
-            val padding = if (config.thumbnailSpacing <= 1) {
-                config.thumbnailSpacing
-            } else {
-                0
-            }
-
-            mediaItemHolder.setPadding(padding, padding, padding, padding)
-
             favorite.beVisibleIf(medium.isFavorite && config.markFavoriteItems)
 
             playPortraitOutline?.beVisibleIf(medium.isVideo() || medium.isPortrait())
@@ -849,7 +853,6 @@ class MediaAdapter(
                 type = medium.type,
                 path = path,
                 target = mediumThumbnail,
-                horizontalScroll = scrollHorizontally,
                 animateGifs = animateGifs,
                 cropThumbnails = cropThumbnails,
                 roundCorners = roundedCorners,

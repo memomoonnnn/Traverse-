@@ -16,6 +16,17 @@ class GridPagesTest {
     }
 
     @Test
+    fun ratioChangeRetainsTheCurrentPageBeforeTheNewGridIsMeasured() {
+        val anchor = 1579
+        val grid = GridPages(source(3000))
+        val minimum = gridLoadMinimum(initial = false, lastVisible = -1, restorePosition = anchor)
+        assertTrue(grid.open(minimum) { false })
+        assertEquals("/a/1580", (grid.items[anchor] as Medium).path)
+        assertEquals(MEDIA_PAGE_SIZE, gridLoadMinimum(initial = true, lastVisible = -1, restorePosition = -1))
+        assertEquals(40 + MEDIA_PAGE_SIZE, gridLoadMinimum(initial = false, lastVisible = 39, restorePosition = anchor))
+    }
+
+    @Test
     fun halfMillionRowsCanBeRevisitedWithoutKeepingAllMedia() {
         val grid = GridPages(source(500_000))
         assertTrue(grid.open(500_000) { false })

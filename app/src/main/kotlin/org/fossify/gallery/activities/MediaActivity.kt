@@ -110,7 +110,7 @@ import org.fossify.gallery.helpers.VIDEO_PLAYER_APP
 import org.fossify.gallery.helpers.VIDEO_PLAYER_SYSTEM
 import org.fossify.gallery.helpers.ViewerHandoff
 import org.fossify.gallery.index.Diagnostics
-import org.fossify.gallery.index.MEDIA_PAGE_SIZE
+import org.fossify.gallery.index.gridLoadMinimum
 import org.fossify.gallery.index.GridPages
 import org.fossify.gallery.index.ScanTrigger
 import org.fossify.gallery.index.libraryIndex
@@ -253,13 +253,20 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             getMediaAdapter()?.updatePrimaryColor()
         }
 
+        var restorePosition = RecyclerView.NO_POSITION
+        val ratioChanged = getMediaAdapter()?.gridRatio?.let { it != config.mediaThumbnailRatio } == true
         if (
-            mStoredThumbnailSpacing != config.thumbnailSpacing
+            ratioChanged
+            || mStoredThumbnailSpacing != config.thumbnailSpacing
             || mStoredRoundedCorners != config.fileRoundedCorners
             || mStoredMarkFavoriteItems != config.markFavoriteItems
         ) {
+            // 更换比例后重新测量再加载，避免 Glide 沿用旧的裁剪尺寸。
+            val layout = binding.mediaGrid.layoutManager as GridLayoutManager
+            restorePosition = layout.findFirstVisibleItemPosition()
             binding.mediaGrid.adapter = null
             setupAdapter()
+            if (restorePosition != RecyclerView.NO_POSITION) layout.scrollToPositionWithOffset(restorePosition, 0)
         }
 
         refreshMenuItems()
@@ -280,11 +287,11 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         val isRandomSorting = config.getFolderSorting(if (mShowAll) SHOW_ALL else mPath) and SORT_BY_RANDOM != 0
         if (mMedia.isEmpty() || !isRandomSorting || (isRandomSorting && !mWasFullscreenViewOpen)) {
             if (shouldSkipAuthentication()) {
-                tryLoadGallery()
+                tryLoadGallery(restorePosition)
             } else {
                 handleLockedFolderOpening(mPath) { success ->
                     if (success) {
-                        tryLoadGallery()
+                        tryLoadGallery(restorePosition)
                     } else {
                         finish()
                     }
@@ -502,7 +509,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun tryLoadGallery() {
+    private fun tryLoadGallery(restorePosition: Int) {
         requestMediaPermissions {
             val dirName = when (mPath) {
                 FAVORITES -> getString(org.fossify.commons.R.string.favorites)
@@ -530,7 +537,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 mShowLoadingIndicator = false
             }
 
-            getMedia()
+            getMedia(restorePosition = restorePosition)
             setupLayoutManager()
         }
     }
@@ -681,7 +688,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
     }
 
-    private fun getMedia(fromNotification: Boolean = false, manual: Boolean = false) {
+    private fun getMedia(fromNotification: Boolean = false, manual: Boolean = false, restorePosition: Int = RecyclerView.NO_POSITION) {
         registerFileUpdateListener()
         if (mIsGettingMedia && mLoadedInitialPhotos) {
             if (fromNotification) pendingNotification = true
@@ -706,7 +713,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent && mLastSearchedText.isEmpty()) {
             val start = SystemClock.elapsedRealtime()
             val lastVisible = (binding.mediaGrid.layoutManager as? GridLayoutManager)?.findLastVisibleItemPosition() ?: -1
-            val minimum = if (initial) MEDIA_PAGE_SIZE else maxOf(MEDIA_PAGE_SIZE, lastVisible + 1 + MEDIA_PAGE_SIZE)
+            val minimum = gridLoadMinimum(initial, lastVisible, restorePosition)
             ensureBackgroundThread {
                 val result = runCatching {
                     val cancelled = { mediaRequest != request }

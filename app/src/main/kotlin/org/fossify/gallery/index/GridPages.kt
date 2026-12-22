@@ -7,6 +7,12 @@ import org.fossify.gallery.models.ThumbnailItem
 // Evicted media share one marker. Selection keys remain valid across page swaps.
 internal object UnloadedMedium : ThumbnailItem()
 
+// 网格比例变化会重新创建适配器。首次布局前没有可见行，仍须加载到原位置。
+internal fun gridLoadMinimum(initial: Boolean, lastVisible: Int, restorePosition: Int): Int {
+    val end = if (lastVisible >= 0) lastVisible else restorePosition
+    return if (initial || end < 0) MEDIA_PAGE_SIZE else end + 1 + MEDIA_PAGE_SIZE
+}
+
 internal class GridPages(private val source: SeekablePages) {
     private class Slot(val start: Int, val size: Int, val cursor: SeekablePages)
     private val slots = ArrayList<Slot>()

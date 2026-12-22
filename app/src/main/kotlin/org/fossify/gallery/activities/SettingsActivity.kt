@@ -191,6 +191,7 @@ class SettingsActivity : SimpleActivity() {
         setupOnVideoTap()
         setupMaxBrightness()
         setupUltraHdrRendering()
+        setupThumbnailRatio()
         setupCropThumbnails()
         setupAnimateGifs()
         setupDarkBackground()
@@ -506,6 +507,21 @@ class SettingsActivity : SimpleActivity() {
         binding.settingsUltraHdrRenderingHolder.setOnClickListener {
             binding.settingsUltraHdrRendering.toggle()
             config.ultraHdrRendering = binding.settingsUltraHdrRendering.isChecked
+        }
+    }
+
+    private fun setupThumbnailRatio() {
+        fun label(ratio: ThumbnailRatio) = getString(ratio.label, ratio.value)
+
+        binding.settingsThumbnailRatio.text = label(config.mediaThumbnailRatio)
+        binding.settingsThumbnailRatioHolder.setOnClickListener {
+            val ratios = ThumbnailRatio.entries
+            val items = ratios.mapTo(ArrayList()) { RadioItem(it.ordinal, label(it)) }
+            RadioGroupDialog(this, items, config.mediaThumbnailRatio.ordinal) {
+                val ratio = ratios[it as Int]
+                config.mediaThumbnailRatio = ratio
+                binding.settingsThumbnailRatio.text = label(ratio)
+            }
         }
     }
 
@@ -1086,6 +1102,7 @@ class SettingsActivity : SimpleActivity() {
                 put(VIDEO_PLAYER_TYPE, config.videoPlayerType)
                 put(ALLOW_VIDEO_GESTURES, config.allowVideoGestures)
                 put(ANIMATE_GIFS, config.animateGifs)
+                put(MEDIA_THUMBNAIL_RATIO, config.mediaThumbnailRatio.value)
                 put(CROP_THUMBNAILS, config.cropThumbnails)
                 put(SHOW_THUMBNAIL_VIDEO_DURATION, config.showThumbnailVideoDuration)
                 put(SHOW_THUMBNAIL_FILE_TYPES, config.showThumbnailFileTypes)
@@ -1233,6 +1250,7 @@ class SettingsActivity : SimpleActivity() {
                 VIDEO_PLAYER_TYPE -> config.videoPlayerType = value.toInt()
                 ALLOW_VIDEO_GESTURES -> config.allowVideoGestures = value.toBoolean()
                 ANIMATE_GIFS -> config.animateGifs = value.toBoolean()
+                MEDIA_THUMBNAIL_RATIO -> config.mediaThumbnailRatio = ThumbnailRatio.fromValue(value.toString())
                 CROP_THUMBNAILS -> config.cropThumbnails = value.toBoolean()
                 SHOW_THUMBNAIL_VIDEO_DURATION -> config.showThumbnailVideoDuration = value.toBoolean()
                 SHOW_THUMBNAIL_FILE_TYPES -> config.showThumbnailFileTypes = value.toBoolean()

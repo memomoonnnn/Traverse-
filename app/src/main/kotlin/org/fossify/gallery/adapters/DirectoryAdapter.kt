@@ -895,11 +895,11 @@ class DirectoryAdapter(
                     }
                 )
 
+                dirThumbnail.isHorizontalScrolling = scrollHorizontally
                 activity.loadImage(
                     type = thumbnailType,
                     path = directory.tmb,
                     target = dirThumbnail,
-                    horizontalScroll = scrollHorizontally,
                     animateGifs = animateGifs,
                     cropThumbnails = cropThumbnails,
                     roundCorners = roundedCorners,

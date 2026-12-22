@@ -69,7 +69,6 @@ import org.fossify.commons.helpers.SORT_BY_CUSTOM
 import org.fossify.commons.helpers.SORT_BY_RANDOM
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.fossify.commons.helpers.sumByLong
-import org.fossify.commons.views.MySquareImageView
 import org.fossify.gallery.R
 import org.fossify.gallery.asynctasks.GetMediaAsynctask
 import org.fossify.gallery.databases.GalleryDatabase
@@ -328,8 +327,7 @@ fun Context.getFolderNameFromPath(path: String): String {
 fun Context.loadImage(
     type: Int,
     path: String,
-    target: MySquareImageView,
-    horizontalScroll: Boolean,
+    target: ImageView,
     animateGifs: Boolean,
     cropThumbnails: Boolean,
     roundCorners: Int,
@@ -338,7 +336,6 @@ fun Context.loadImage(
     observer: RequestListener<Drawable>? = null,
     onError: (() -> Unit)? = null
 ) {
-    target.isHorizontalScrolling = horizontalScroll
     if (type == TYPE_SVGS) {
         loadSVG(
             path = path,
@@ -399,7 +396,7 @@ fun Context.getPathLocation(path: String): Int {
 @SuppressLint("CheckResult")
 fun Context.loadImageBase(
     path: String,
-    target: MySquareImageView,
+    target: ImageView,
     cropThumbnails: Boolean,
     roundCorners: Int,
     signature: ObjectKey,
@@ -494,7 +491,7 @@ internal fun thumbnailTransform(crop: Boolean, radius: Int): Transformation<Bitm
 
 fun Context.loadSVG(
     path: String,
-    target: MySquareImageView,
+    target: ImageView,
     cropThumbnails: Boolean,
     roundCorners: Int,
     signature: ObjectKey,
@@ -524,7 +521,7 @@ fun Context.loadSVG(
 // intended mostly for Android 11 issues, that fail loading PNG files bigger than 10 MB
 fun Context.tryLoadingWithPicasso(
     path: String,
-    view: MySquareImageView,
+    view: ImageView,
     cropThumbnails: Boolean,
     roundCorners: Int,
     signature: ObjectKey

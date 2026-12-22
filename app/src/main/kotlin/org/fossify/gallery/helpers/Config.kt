@@ -193,6 +193,10 @@ class Config(context: Context) : BaseConfig(context) {
         get() = prefs.getInt(PLAYBACK_SPEED_PROGRESS, -1)
         set(playbackSpeedProgress) = prefs.edit().putInt(PLAYBACK_SPEED_PROGRESS, playbackSpeedProgress).apply()
 
+    internal var mediaThumbnailRatio: ThumbnailRatio
+        get() = ThumbnailRatio.fromValue(prefs.getString(MEDIA_THUMBNAIL_RATIO, null))
+        set(value) = prefs.edit().putString(MEDIA_THUMBNAIL_RATIO, value.value).apply()
+
     var cropThumbnails: Boolean
         get() = prefs.getBoolean(CROP_THUMBNAILS, true)
         set(cropThumbnails) = prefs.edit().putBoolean(CROP_THUMBNAILS, cropThumbnails).apply()

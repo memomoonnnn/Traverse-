@@ -374,6 +374,29 @@
                 android:text="@string/thumbnails" />
 
             <RelativeLayout
+                android:id="@+id/settings_thumbnail_ratio_holder"
+                style="@style/SettingsHolderTextViewStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <org.fossify.commons.views.MyTextView
+                    android:id="@+id/settings_thumbnail_ratio_label"
+                    style="@style/SettingsTextLabelStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/media_thumbnail_ratio" />
+
+                <org.fossify.commons.views.MyTextView
+                    android:id="@+id/settings_thumbnail_ratio"
+                    style="@style/SettingsTextValueStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_below="@id/settings_thumbnail_ratio_label"
+                    tools:text="1:1" />
+
+            </RelativeLayout>
+
+            <RelativeLayout
                 android:id="@+id/settings_crop_thumbnails_holder"
                 style="@style/SettingsHolderSwitchStyle"
                 android:layout_width="match_parent"
