@@ -26,6 +26,7 @@ import com.bumptech.glide.integration.webp.decoder.WebpDrawableTransformation
 import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.MultiTransformation
+import com.bumptech.glide.load.Transformation
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.engine.GlideException
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
@@ -456,16 +457,9 @@ internal fun Context.thumbnailRequest(
         .priority(Priority.LOW)
         .format(DecodeFormat.PREFER_ARGB_8888)
 
-    if (cropThumbnails) {
-        options.optionalTransform(CenterCrop())
-        options.optionalTransform(
-            WebpDrawable::class.java,
-            WebpDrawableTransformation(CenterCrop())
-        )
-    } else {
-        options.optionalTransform(FitCenter())
-        options.optionalTransform(WebpDrawable::class.java, WebpDrawableTransformation(FitCenter()))
-    }
+    val transform = thumbnailTransform(cropThumbnails, thumbnailCornerRadius(roundCorners))
+    options.optionalTransform(transform)
+    options.optionalTransform(WebpDrawable::class.java, WebpDrawableTransformation(transform))
 
     // animation is only supported without rounded corners and the file must be a GIF or WEBP.
     if (animate && roundCorners == ROUNDED_CORNERS_NONE && (path.isGif() || path.isWebP())) {
@@ -477,26 +471,25 @@ internal fun Context.thumbnailRequest(
         options.decode(Bitmap::class.java)
     }
 
-    if (roundCorners != ROUNDED_CORNERS_NONE) {
-        val cornerSize =
-            if (roundCorners == ROUNDED_CORNERS_SMALL) org.fossify.commons.R.dimen.rounded_corner_radius_small else org.fossify.commons.R.dimen.rounded_corner_radius_big
-        val cornerRadius = resources.getDimension(cornerSize).toInt()
-        val roundedCornersTransform = RoundedCorners(cornerRadius)
-        options.optionalTransform(MultiTransformation(CenterCrop(), roundedCornersTransform))
-        options.optionalTransform(
-            WebpDrawable::class.java,
-            MultiTransformation(
-                WebpDrawableTransformation(CenterCrop()),
-                WebpDrawableTransformation(roundedCornersTransform)
-            )
-        )
-    }
-
     WebpBitmapFactory.sUseSystemDecoder = false // CVE-2023-4863
     return Glide.with(applicationContext)
         .load(path)
         .apply(options)
         .set(WebpDownsampler.USE_SYSTEM_DECODER, false) // CVE-2023-4863
+}
+
+private fun Context.thumbnailCornerRadius(roundCorners: Int): Int {
+    val dimension = when (roundCorners) {
+        ROUNDED_CORNERS_NONE -> return 0
+        ROUNDED_CORNERS_SMALL -> org.fossify.commons.R.dimen.rounded_corner_radius_small
+        else -> org.fossify.commons.R.dimen.rounded_corner_radius_big
+    }
+    return resources.getDimensionPixelSize(dimension)
+}
+
+internal fun thumbnailTransform(crop: Boolean, radius: Int): Transformation<Bitmap> {
+    val scale = if (crop) CenterCrop() else FitCenter()
+    return if (radius > 0) MultiTransformation(scale, RoundedCorners(radius)) else scale
 }
 
 fun Context.loadSVG(
@@ -522,13 +515,7 @@ fun Context.loadSVG(
         .transition(getOptionalCrossFadeTransition(crossFadeDuration))
 
     if (roundCorners != ROUNDED_CORNERS_NONE) {
-        val cornerSize = when (roundCorners) {
-            ROUNDED_CORNERS_SMALL -> org.fossify.commons.R.dimen.rounded_corner_radius_small
-            else -> org.fossify.commons.R.dimen.rounded_corner_radius_big
-        }
-
-        val cornerRadius = resources.getDimension(cornerSize).toInt()
-        builder = builder.transform(CenterCrop(), RoundedCorners(cornerRadius))
+        builder = builder.transform(thumbnailTransform(cropThumbnails, thumbnailCornerRadius(roundCorners)))
     }
 
     builder.into(target)
@@ -550,17 +537,11 @@ fun Context.tryLoadingWithPicasso(
             .load(pathToLoad)
             .stableKey(signature.toString())
 
-        builder = if (cropThumbnails) {
-            builder.centerCrop().fit()
-        } else {
-            builder.centerInside()
-        }
+        builder = if (cropThumbnails) builder.centerCrop() else builder.centerInside()
+        builder.fit()
 
         if (roundCorners != ROUNDED_CORNERS_NONE) {
-            val cornerSize =
-                if (roundCorners == ROUNDED_CORNERS_SMALL) org.fossify.commons.R.dimen.rounded_corner_radius_small else org.fossify.commons.R.dimen.rounded_corner_radius_big
-            val cornerRadius = resources.getDimension(cornerSize).toInt()
-            builder = builder.transform(PicassoRoundedCornersTransformation(cornerRadius.toFloat()))
+            builder.transform(PicassoRoundedCornersTransformation(thumbnailCornerRadius(roundCorners).toFloat()))
         }
 
         builder.into(view)
