@@ -18,6 +18,8 @@ Traverse! 是面向 Android 平板大型本地图库的 [Fossify Gallery 分支]
 
 ## 当前实现与边界
 
+应用文案保留 Android 字符串资源。默认英文放在 [values](app/src/main/res/values/)，简体中文放在 [values-zh-rCN](app/src/main/res/values-zh-rCN/)，新增或修改时同步维护两份，缺少翻译时回退英文。通用文案部分来自 Fossify Commons。构建时用 `localeFilters` 限制依赖资源，自动生成的语言选择列表只包含 `en-US` 和 `zh-CN`。屏幕尺寸等资源限定符仍保留。
+
 以下路径相对于 [应用源码目录](app/src/main/kotlin/org/fossify/gallery/)。
 
 | 功能 | 代码入口 | 维护要点 |

@@ -117,6 +117,8 @@ android {
     androidResources {
         @Suppress("UnstableApiUsage")
         generateLocaleConfig = true
+        // Also filter locales contributed by Commons and other Android libraries.
+        localeFilters.addAll(listOf("en-rUS", "zh-rCN"))
     }
 
     tasks.withType<KotlinCompile> {
