@@ -177,6 +177,12 @@ internal class LibraryIndex private constructor(private val app: Context) {
         }
     }
 
+    // Release the database lock between pages and before hashing any file.
+    fun <T> storageRead(block: (IndexDao) -> T): T = connections.read {
+        check(!resetting && app.canReadIndex())
+        block(dao)
+    }
+
     fun cachedDirectories(): ArrayList<Directory>? = connections.read {
         if (!app.canReadIndex()) return null
         val state = dao.state() ?: return null

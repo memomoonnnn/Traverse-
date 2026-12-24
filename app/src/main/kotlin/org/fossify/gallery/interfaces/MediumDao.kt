@@ -42,6 +42,12 @@ interface MediumDao {
     @Query("UPDATE OR REPLACE media SET filename = :newFilename, full_path = :newFullPath, parent_path = :newParentPath WHERE full_path = :oldPath COLLATE NOCASE")
     fun updateMedium(oldPath: String, newParentPath: String, newFilename: String, newFullPath: String)
 
+    // Never replace an older bin entry or move a newly favorited item.
+    @Query("""UPDATE OR IGNORE media SET full_path = :destination, deleted_ts = :now
+        WHERE full_path = :source AND deleted_ts = 0
+        AND NOT EXISTS (SELECT 1 FROM favorites WHERE full_path = :source COLLATE NOCASE)""")
+    fun reserveBinEntry(source: String, destination: String, now: Long): Int
+
     @Query("UPDATE OR REPLACE media SET full_path = :newPath, deleted_ts = :deletedTS WHERE full_path = :oldPath COLLATE NOCASE")
     fun updateDeleted(newPath: String, deletedTS: Long, oldPath: String)
 

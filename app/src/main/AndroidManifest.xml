@@ -127,6 +127,13 @@
         </activity>
 
         <activity
+            android:name=".activities.GalleryCleanupActivity"
+            android:configChanges="orientation|screenSize"
+            android:exported="false"
+            android:label="@string/cleanup_title"
+            android:parentActivityName=".activities.MainActivity" />
+
+        <activity
             android:name=".activities.TraverseAboutActivity"
             android:configChanges="orientation"
             android:exported="false"

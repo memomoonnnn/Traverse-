@@ -314,4 +314,32 @@
         Haven't found some strings? There's more at
         https://github.com/FossifyOrg/Commons/tree/master/commons/src/main/res
     -->
+
+    <string name="cleanup_title">Gallery cleanup</string>
+    <string name="cleanup_duplicates">Find duplicates</string>
+    <string name="cleanup_intro">Scan visible local photos and videos for identical content. Favorites are protected. Temporary visibility and USB storage are excluded.</string>
+    <string name="cleanup_sync">Updating the media index…</string>
+    <string name="cleanup_progress">Checked %1$d of %2$d</string>
+    <string name="cleanup_pause">Pause</string>
+    <string name="cleanup_resume">Resume scan</string>
+    <string name="cleanup_paused">Paused. Completed checks are cached. Resume to check for changes.</string>
+    <string name="cleanup_failed">Scan interrupted. Check permissions and index status, then retry.</string>
+    <string name="cleanup_permission">Full photo and video access is required to use the library index.</string>
+    <string name="cleanup_empty">No duplicate files found</string>
+    <string name="cleanup_summary">%1$d groups · Up to %2$s after emptying the bin</string>
+    <string name="cleanup_skipped">Skipped %1$d changed or unavailable files</string>
+    <string name="cleanup_group">Group %1$d · %2$d copies · %3$s each</string>
+    <string name="cleanup_favorite">Favorite · Protected</string>
+    <string name="cleanup_keep">Keep at least one copy per group</string>
+    <string name="cleanup_select">Select extra copies</string>
+    <string name="cleanup_clear">Clear selection</string>
+    <string name="cleanup_trash">Move %1$d to bin · %2$s</string>
+    <string name="cleanup_confirm">Move %1$d files (%2$s) to the recycle bin? Copies take up space until you empty the bin. Changed files and favorites will be skipped.</string>
+    <string name="cleanup_disabled">Enable the recycle bin in Settings to clean up files.</string>
+    <string name="cleanup_readonly">Cleanup requires direct file access. You can still review the results.</string>
+    <string name="cleanup_moving">Moving to bin · %1$d of %2$d</string>
+    <string name="cleanup_moved">Moved %1$d to bin · Skipped %2$d</string>
+    <string name="cleanup_move_failed">Cleanup interrupted. Check the recycle bin and rescan.</string>
+    <string name="cleanup_choose">Select %1$s</string>
+    <string name="cleanup_changed">Library changed. Scan again to refresh results.</string>
 </resources>

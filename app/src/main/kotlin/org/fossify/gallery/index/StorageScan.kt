@@ -1,0 +1,133 @@
+package org.fossify.gallery.index
+
+import android.content.Context
+import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import org.fossify.commons.extensions.isPathOnOTG
+import org.fossify.commons.extensions.recycleBinPath
+import org.fossify.gallery.extensions.config
+import org.fossify.gallery.extensions.favoritesDB
+import org.fossify.gallery.extensions.getNoMediaFoldersSync
+import org.fossify.gallery.extensions.shouldFolderBeVisible
+import org.fossify.gallery.helpers.MediaFetcher
+import java.io.File
+
+internal fun stamp(file: File): FileStamp? = try {
+    val stat = Os.lstat(file.path)
+    if (!OsConstants.S_ISREG(stat.st_mode) || !file.canRead()) null else {
+        val changed = if (Build.VERSION.SDK_INT >= 27) {
+            stat.st_ctim.tv_sec * 1_000_000_000L + stat.st_ctim.tv_nsec
+        } else stat.st_ctime
+        FileStamp(stat.st_size, file.lastModified(), changed, stat.st_dev, stat.st_ino)
+    }
+} catch (_: ErrnoException) {
+    null
+} catch (_: SecurityException) {
+    null
+}
+
+internal class StorageVisibility(private val app: Context) {
+    private val config = app.config
+    private val hidden = if (app.directFiles()) hashMapOf() else app.getNoMediaFoldersSync().associateTo(hashMapOf()) { "$it/.nomedia" to true }
+    private val included = config.includedFolders
+    private val excluded = config.excludedFolders
+    private val bin = app.recycleBinPath
+    private val showHidden = config.showHiddenMedia
+
+    // Temporary unlocks can expire while a scan is running. Only use persistent visibility.
+    fun folder(path: String): Boolean {
+        if (!path.startsWith('/') || path == bin || path.startsWith("$bin/") || app.isPathOnOTG(path)) return false
+        var parent: File? = File(path)
+        while (parent != null) {
+            if (config.isFolderProtected(parent.path)) return false
+            parent = parent.parentFile
+        }
+        return path.shouldFolderBeVisible(excluded, included, showHidden, hidden) { key, value -> hidden[key] = value }
+    }
+
+    fun file(file: File) = (showHidden || !file.name.startsWith('.')) && file.parent?.let(::folder) == true
+}
+
+internal class StorageScan(
+    private val app: Context,
+    private val cancelled: () -> Boolean,
+    private val progress: (Int, Int) -> Unit
+) {
+    private val index = app.libraryIndex
+    private val scope = app.indexScope()
+    private val visibility = StorageVisibility(app)
+    private val favorites by lazy { app.favoritesDB.getAllFavoritePaths().toHashSet() }
+    private lateinit var source: IndexDao
+    private var revision = 0L
+    private var done = 0
+    private var total = 0
+    var skipped = 0
+        private set
+
+    fun prepare() {
+        check(app.canReadIndex() && index.sync(MediaFetcher(app), ScanTrigger.ALL_MEDIA, cancelled))
+        index.storageRead {
+            val state = it.state()
+            check(state?.status == "ready" && state.scope == scope)
+            source = it
+            revision = it.orders.revision
+            total = it.fileCount()
+        }
+    }
+
+    private fun checkActive() {
+        if (cancelled()) throw java.util.concurrent.CancellationException()
+        check(!index.resetting && source.orders.revision == revision)
+    }
+
+    private fun <T> read(query: (IndexDao) -> T): T = index.storageRead {
+        check(it === source && it.orders.revision == revision)
+        query(it)
+    }
+
+    private fun rows(minimum: Long): Sequence<StorageRow> = sequence {
+        val allowed = hashMapOf<String, Boolean>()
+        val hidden = app.config.showHiddenMedia
+        var size = Long.MAX_VALUE
+        var key = Long.MAX_VALUE
+        do {
+            checkActive()
+            check(app.indexScope() == scope)
+            val page = read { it.storagePage(size, key, minimum, 400) }
+            for (row in page) {
+                checkActive()
+                progress(++done, total)
+                if (allowed.getOrPut(row.folder) {
+                        read { it.album(row.folder)?.scope == scope } && visibility.folder(row.folder)
+                    } && File(row.full_path).let { it.parent == row.folder && (hidden || !it.name.startsWith('.')) }) {
+                    yield(row)
+                }
+            }
+            if (page.isEmpty()) break
+            size = page.last().size
+            key = page.last().fileKey
+        } while (page.size == 400)
+        check(app.indexScope() == scope)
+        read { check(it.state()?.scope == scope) }
+    }
+
+    private fun inspect(row: StorageRow): CleanupItem? {
+        val stamp = stamp(File(row.full_path))?.takeIf { it.size == row.size } ?: return null
+        return CleanupItem(row.full_path, stamp, row.type, row.full_path in favorites)
+    }
+
+    fun duplicates(): List<DuplicateGroup> {
+        read { it.pruneDigests() }
+        val finder = DuplicateFinder(
+            { paths -> read { it.digests(paths) } },
+            { batch -> read { it.saveDigests(batch) } },
+            ::inspect, ::checkActive, { skipped++ }
+        )
+        val groups = finder.find(rows(1))
+        checkActive()
+        check(app.indexScope() == scope)
+        return groups
+    }
+}
