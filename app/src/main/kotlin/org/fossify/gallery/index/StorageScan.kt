@@ -58,6 +58,7 @@ internal class StorageScan(
     private val index = app.libraryIndex
     private val scope = app.indexScope()
     private val visibility = StorageVisibility(app)
+    private val allowed = hashMapOf<String, Boolean>()
     private val favorites by lazy { app.favoritesDB.getAllFavoritePaths().toHashSet() }
     private lateinit var source: IndexDao
     private var revision = 0L
@@ -88,7 +89,6 @@ internal class StorageScan(
     }
 
     private fun rows(minimum: Long): Sequence<StorageRow> = sequence {
-        val allowed = hashMapOf<String, Boolean>()
         val hidden = app.config.showHiddenMedia
         var size = Long.MAX_VALUE
         var key = Long.MAX_VALUE
@@ -109,6 +109,16 @@ internal class StorageScan(
             size = page.last().size
             key = page.last().fileKey
         } while (page.size == 400)
+    }
+
+    // An ancestor can acquire .nomedia without changing a child folder or the index scope.
+    fun validate() {
+        checkActive()
+        val current = StorageVisibility(app)
+        for ((folder, visible) in allowed) {
+            checkActive()
+            check(!visible || current.folder(folder))
+        }
         check(app.indexScope() == scope)
         read { check(it.state()?.scope == scope) }
     }
@@ -137,11 +147,8 @@ internal class StorageScan(
         val finder = DuplicateFinder(
             { paths -> read { it.digests(paths) } },
             { batch -> read { it.saveDigests(batch) } },
-            ::inspect, ::checkActive, { skipped++ }
+            ::inspect, ::stamp, ::checkActive, { skipped++ }
         )
-        val groups = finder.find(rows(1))
-        checkActive()
-        check(app.indexScope() == scope)
-        return groups
+        return finder.find(rows(1))
     }
 }

@@ -217,6 +217,7 @@ class GalleryCleanupActivity : SimpleActivity() {
                         Mode.DUPLICATES -> Report(groups = scan.duplicates())
                         Mode.LARGE -> Report(large = scan.large(filter))
                     }
+                    scan.validate()
                     result to scan.skipped
                 }
                 check(canReadIndex() && indexScope() == scope)

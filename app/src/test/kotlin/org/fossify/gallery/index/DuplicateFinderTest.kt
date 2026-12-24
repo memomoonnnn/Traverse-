@@ -36,7 +36,7 @@ class DuplicateFinderTest {
         { row ->
             inspected++
             current(File(row.full_path))?.let { CleanupItem(row.full_path, it, row.type, row.full_path in favorites) }
-        }, checkActive, { skipped++ }
+        }, ::current, checkActive, { skipped++ }
     ).find(rows.sortedByDescending { it.size }.asSequence())
 
     @Test fun onlyMatchingSizesAreReadAndOnlyMatchingPrefixesAreFullyHashed() {
@@ -75,6 +75,20 @@ class DuplicateFinderTest {
         assertEquals(19, cache.size)
         assertEquals(405, find().single().files.size)
         assertEquals(405, writes)
+    }
+
+    @Test fun changesDuringFullReadCannotBeReportedOrCachedAsComplete() {
+        val bytes = ByteArray(300_000) { 2 }
+        val a = add("a", bytes)
+        add("b", bytes)
+        var steps = 0
+        val groups = find {
+            // After both prefixes, simulate an external writer changing the first file.
+            if (inspected == 2 && ++steps == 4) changes[a.path] = 7
+        }
+        assertTrue(groups.isEmpty())
+        assertNull(cache[a.path]?.sha256)
+        assertEquals(1, skipped)
     }
 
     @Test fun missingFilesAndShortReadsAreNeverComparedAsCompleteFiles() {

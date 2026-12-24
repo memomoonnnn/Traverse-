@@ -41,6 +41,7 @@ internal class DuplicateFinder(
     private val readCache: (List<String>) -> List<FileDigest>,
     private val writeCache: (List<FileDigest>) -> Unit,
     private val inspect: (StorageRow) -> CleanupItem?,
+    private val current: (File) -> FileStamp?,
     private val checkActive: () -> Unit,
     private val skipped: () -> Unit
 ) {
@@ -125,6 +126,11 @@ internal class DuplicateFinder(
             skipped()
             return null
         } catch (_: SecurityException) {
+            skipped()
+            return null
+        }
+        // A long read can span a rewrite without any change in length.
+        if (current(File(item.path)) != item.stamp) {
             skipped()
             return null
         }
