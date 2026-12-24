@@ -118,6 +118,15 @@ internal class StorageScan(
         return CleanupItem(row.full_path, stamp, row.type, row.full_path in favorites)
     }
 
+    fun statistics(): StorageStats {
+        val stats = StorageStats()
+        for (row in rows(1)) {
+            val live = stamp(File(row.full_path))
+            if (live == null || live.size <= 0) skipped++ else stats.add(row.folder, row.type, live.size)
+        }
+        return stats
+    }
+
     fun large(filter: LargeFilter): List<CleanupItem> =
         rows(filter.minimum).filter(filter::accepts).mapNotNull { row ->
             inspect(row).also { if (it == null) skipped++ }

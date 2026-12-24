@@ -317,7 +317,7 @@
 
     <string name="cleanup_title">Gallery cleanup</string>
     <string name="cleanup_duplicates">Find duplicates</string>
-    <string name="cleanup_intro">Scan visible local photos and videos for identical content. Favorites are protected. Temporary visibility and USB storage are excluded.</string>
+    <string name="cleanup_intro">Check storage by folder, find exact duplicates or review large files. Favorites are protected. Files move to the recycle bin only after confirmation.</string>
     <string name="cleanup_sync">Updating the media index…</string>
     <string name="cleanup_progress">Checked %1$d of %2$d</string>
     <string name="cleanup_pause">Pause</string>
@@ -350,6 +350,12 @@
     <string name="cleanup_images">Images</string>
     <string name="cleanup_videos">Videos</string>
     <string name="cleanup_large_summary">%1$s ≥ %2$d MiB · %3$d files · %4$s</string>
-    <string name="cleanup_large_cancelled">Stopped. Tap Large files to run a new search.</string>
     <string name="cleanup_large_warning">These files may be your only copies.</string>
+
+    <string name="cleanup_stats">Storage</string>
+    <string name="cleanup_total">Visible media · %1$d files · %2$s</string>
+    <string name="cleanup_folders">Folders by size</string>
+    <string name="cleanup_usage">%1$d files · %2$s · %3$s</string>
+    <string name="cleanup_scope">Local files matching your media filters. Excludes the recycle bin, locked folders, temporary visibility and USB storage.</string>
+    <string name="cleanup_cancelled">Scan stopped.</string>
 </resources>

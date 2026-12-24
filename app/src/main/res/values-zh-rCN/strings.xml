@@ -281,7 +281,7 @@
 
     <string name="cleanup_title">图库优化</string>
     <string name="cleanup_duplicates">查找重复文件</string>
-    <string name="cleanup_intro">检查本地可见图片和视频的内容是否完全相同。保护收藏，跳过临时显示的目录和 OTG 存储。</string>
+    <string name="cleanup_intro">查看各目录占用，查找完全重复的图片和视频，或按体积筛选大文件。收藏受保护，确认后才会将所选文件移入回收站。</string>
     <string name="cleanup_sync">正在更新媒体索引…</string>
     <string name="cleanup_progress">已检查 %1$d / %2$d</string>
     <string name="cleanup_pause">暂停</string>
@@ -314,6 +314,12 @@
     <string name="cleanup_images">图片</string>
     <string name="cleanup_videos">视频</string>
     <string name="cleanup_large_summary">%1$s ≥ %2$d MiB · %3$d 项 · %4$s</string>
-    <string name="cleanup_large_cancelled">已停止，点击“大文件”可重新查找。</string>
     <string name="cleanup_large_warning">这些文件可能是仅有的副本。</string>
+
+    <string name="cleanup_stats">空间统计</string>
+    <string name="cleanup_total">可见媒体 · %1$d 项 · %2$s</string>
+    <string name="cleanup_folders">按体积排列的目录</string>
+    <string name="cleanup_usage">%1$d 项 · %2$s · %3$s</string>
+    <string name="cleanup_scope">按当前媒体筛选统计本地文件，排除回收站、保护目录、临时显示的内容和 OTG 存储。</string>
+    <string name="cleanup_cancelled">已停止扫描。</string>
 </resources>

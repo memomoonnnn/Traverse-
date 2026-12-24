@@ -16,6 +16,7 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.IS_FROM_GALLERY
 import org.fossify.commons.helpers.NavigationIcon
 import org.fossify.gallery.R
+import org.fossify.gallery.adapters.StorageUsageAdapter
 import org.fossify.gallery.databinding.ActivityGalleryCleanupBinding
 import org.fossify.gallery.databinding.ItemCleanupBinding
 import org.fossify.gallery.databinding.DialogLargeFilesBinding
@@ -33,7 +34,10 @@ class GalleryCleanupActivity : SimpleActivity() {
     private var task: Job? = null
     private var moving = false
     private var scope = ""
+    private enum class Mode { STATS, DUPLICATES, LARGE }
+
     private class Report(
+        val stats: StorageStats? = null,
         val groups: List<DuplicateGroup> = emptyList(),
         val large: List<CleanupItem> = emptyList()
     ) {
@@ -53,8 +57,9 @@ class GalleryCleanupActivity : SimpleActivity() {
         setupEdgeToEdge(padTopSystem = listOf(binding.appbar), padBottomSystem = listOf(binding.content))
         binding.results.layoutManager = LinearLayoutManager(this)
         binding.results.adapter = adapter
+        binding.stats.setOnClickListener { scan(Mode.STATS) }
         binding.duplicates.setOnClickListener {
-            if (task == null) scan() else task?.cancel()
+            if (task == null) scan(Mode.DUPLICATES) else task?.cancel()
         }
         binding.large.setOnClickListener { chooseFilter() }
         binding.select.setOnClickListener {
@@ -103,6 +108,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         super.onStop()
         if (!moving) task?.cancel()
         binding.results.isVisible = false
+        if (report.stats != null) clearResults(R.string.cleanup_intro)
     }
 
     private fun clearResults(message: Int) {
@@ -111,12 +117,14 @@ class GalleryCleanupActivity : SimpleActivity() {
         selectedBytes = 0
         binding.status.setText(message)
         adapter.submit()
+        if (binding.results.adapter !== adapter) binding.results.adapter = adapter
         updateSelection()
     }
 
     private fun busy(value: Boolean) {
         binding.progress.isVisible = value
         binding.progress.isIndeterminate = true
+        binding.stats.isEnabled = !value
         binding.large.isEnabled = !value
         binding.duplicates.isEnabled = !moving
         binding.duplicates.setText(if (value && !moving) R.string.cleanup_pause else R.string.cleanup_duplicates)
@@ -167,22 +175,26 @@ class GalleryCleanupActivity : SimpleActivity() {
             }
             filter = LargeFilter(mib, kind)
             picker.dismiss()
-            scan(filter)
+            scan(Mode.LARGE)
         }
     }
 
-    private fun summary(large: LargeFilter?): String {
-        if (large == null) return if (report.groups.isEmpty()) getString(R.string.cleanup_empty)
+    private fun summary(mode: Mode): String {
+        report.stats?.let {
+            return getString(R.string.cleanup_total, it.total.count, it.total.bytes.formatSize()) +
+                "\n" + getString(R.string.cleanup_scope)
+        }
+        if (mode == Mode.DUPLICATES) return if (report.groups.isEmpty()) getString(R.string.cleanup_empty)
             else getString(R.string.cleanup_summary, report.groups.size, report.bytes.formatSize())
-        val label = when (large.kind) {
+        val label = when (filter.kind) {
             MediaKind.ALL -> R.string.cleanup_all
             MediaKind.IMAGES -> R.string.cleanup_images
             MediaKind.VIDEOS -> R.string.cleanup_videos
         }
-        return getString(R.string.cleanup_large_summary, getString(label), large.mib, report.large.size, report.bytes.formatSize())
+        return getString(R.string.cleanup_large_summary, getString(label), filter.mib, report.large.size, report.bytes.formatSize())
     }
 
-    private fun scan(large: LargeFilter? = null) {
+    private fun scan(mode: Mode) {
         if (!canReadIndex()) {
             clearResults(R.string.cleanup_permission)
             return
@@ -192,7 +204,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.trash.isEnabled = true
         scope = indexScope()
         busy(true)
-        if (large != null) binding.duplicates.setText(android.R.string.cancel)
+        if (mode != Mode.DUPLICATES) binding.duplicates.setText(android.R.string.cancel)
         task = lifecycleScope.launch {
             val job = coroutineContext.job
             var paused = false
@@ -200,19 +212,23 @@ class GalleryCleanupActivity : SimpleActivity() {
                 val (found, skipped) = withContext(Dispatchers.IO) {
                     val scan = StorageScan(applicationContext, { !job.isActive }, reporter(job, R.string.cleanup_progress))
                     scan.prepare()
-                    val result = if (large == null) Report(groups = scan.duplicates()) else Report(large = scan.large(large))
+                    val result = when (mode) {
+                        Mode.STATS -> Report(stats = scan.statistics())
+                        Mode.DUPLICATES -> Report(groups = scan.duplicates())
+                        Mode.LARGE -> Report(large = scan.large(filter))
+                    }
                     result to scan.skipped
                 }
                 check(canReadIndex() && indexScope() == scope)
                 report = found
-                val summary = summary(large)
+                val summary = summary(mode)
                 binding.status.text = if (skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, skipped)
-                adapter.submit()
+                if (found.stats == null) adapter.submit() else binding.results.adapter = StorageUsageAdapter(found.stats)
                 binding.results.scrollToPosition(0)
                 updateSelection()
             } catch (_: CancellationException) {
-                paused = large == null
-                clearResults(if (paused) R.string.cleanup_paused else R.string.cleanup_large_cancelled)
+                paused = mode == Mode.DUPLICATES
+                clearResults(if (paused) R.string.cleanup_paused else R.string.cleanup_cancelled)
             } catch (_: Exception) {
                 clearResults(R.string.cleanup_failed)
             } finally {
