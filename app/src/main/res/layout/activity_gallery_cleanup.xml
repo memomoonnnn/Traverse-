@@ -39,12 +39,11 @@
                 android:text="@string/cleanup_duplicates" />
 
             <Button
-                android:id="@+id/select"
+                android:id="@+id/large"
                 style="?attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/cleanup_select"
-                android:visibility="gone" />
+                android:text="@string/cleanup_large" />
         </LinearLayout>
 
         <ProgressBar
@@ -61,6 +60,14 @@
             android:paddingVertical="8dp"
             android:text="@string/cleanup_intro"
             android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/select"
+            style="?attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/cleanup_select"
+            android:visibility="gone" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/results"

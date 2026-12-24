@@ -9,7 +9,9 @@ import org.fossify.gallery.extensions.mediaDB
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import java.io.File
 
-internal data class TrashRequest(val item: CleanupItem, val keeper: CleanupItem, val digest: String)
+internal data class TrashRequest(val item: CleanupItem, val keeper: CleanupItem? = null, val digest: String? = null) {
+    init { require((keeper == null) == (digest == null)) }
+}
 
 internal fun List<DuplicateGroup>.requests(selected: Set<String>): List<TrashRequest> = flatMap { group ->
     val keeper = group.keeper(selected) ?: return@flatMap emptyList()
@@ -23,10 +25,11 @@ internal fun copyToBin(
 ): Boolean {
     val (item, keeper, expected) = request
     val source = File(item.path)
-    val kept = File(keeper.path)
-    fun unchanged() = current(source) == item.stamp && current(kept) == keeper.stamp
-    if (item.favorite || !unchanged() || !allowed() || source.canonicalFile != source ||
-        source.canonicalFile == kept.canonicalFile || item.stamp.device == keeper.stamp.device && item.stamp.inode == keeper.stamp.inode) return false
+    val kept = keeper?.let { File(it.path) }
+    fun unchanged() = current(source) == item.stamp && (kept == null || current(kept) == keeper.stamp)
+    if (item.favorite || !unchanged() || !allowed() || source.canonicalFile != source) return false
+    if (keeper != null && (source.canonicalFile == kept?.canonicalFile ||
+            item.stamp.device == keeper.stamp.device && item.stamp.inode == keeper.stamp.inode)) return false
     destination.parentFile?.mkdirs()
     if (!destination.createNewFile()) return false
     var registered = false
@@ -34,8 +37,9 @@ internal fun copyToBin(
         val digest = destination.outputStream().use {
             checksum(source, item.stamp.size, checkActive, it).also { _ -> it.fd.sync() }
         }
-        if (digest != expected || checksum(destination, item.stamp.size, checkActive) != digest ||
-            checksum(kept, keeper.stamp.size, checkActive) != digest) return false
+        if (expected != null && digest != expected) return false
+        if (checksum(destination, item.stamp.size, checkActive) != digest) return false
+        if (kept != null && checksum(kept, keeper.stamp.size, checkActive) != digest) return false
         destination.setLastModified(item.stamp.modified)
         checkActive()
         if (!allowed() || !unchanged()) return false
@@ -62,7 +66,7 @@ internal fun Context.trash(
                 val success = copyToBin(request, bin, ::stamp, checkActive, allowed = {
                     val visible = StorageVisibility(this)
                     canReadIndex() && directFiles() && config.useRecycleBin && indexScope() == scope &&
-                        visible.file(source) && visible.file(File(request.keeper.path)) &&
+                        visible.file(source) && (request.keeper == null || visible.file(File(request.keeper.path))) &&
                         !favoritesDB.isFavorite(path) && source.canWrite()
                 }, reserve = {
                     mediaDB.reserveBinEntry(path, RECYCLE_BIN + path, System.currentTimeMillis()) == 1

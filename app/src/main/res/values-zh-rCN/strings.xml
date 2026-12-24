@@ -306,4 +306,14 @@
     <string name="cleanup_move_failed">清理中断，请检查回收站并重新扫描。</string>
     <string name="cleanup_choose">选择 %1$s</string>
     <string name="cleanup_changed">图库已变化，请重新扫描。</string>
+
+    <string name="cleanup_large">大文件</string>
+    <string name="cleanup_min_size">最小体积（MiB）</string>
+    <string name="cleanup_invalid_size">请输入正整数</string>
+    <string name="cleanup_all">全部</string>
+    <string name="cleanup_images">图片</string>
+    <string name="cleanup_videos">视频</string>
+    <string name="cleanup_large_summary">%1$s ≥ %2$d MiB · %3$d 项 · %4$s</string>
+    <string name="cleanup_large_cancelled">已停止，点击“大文件”可重新查找。</string>
+    <string name="cleanup_large_warning">这些文件可能是仅有的副本。</string>
 </resources>

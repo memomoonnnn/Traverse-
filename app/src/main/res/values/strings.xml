@@ -342,4 +342,14 @@
     <string name="cleanup_move_failed">Cleanup interrupted. Check the recycle bin and rescan.</string>
     <string name="cleanup_choose">Select %1$s</string>
     <string name="cleanup_changed">Library changed. Scan again to refresh results.</string>
+
+    <string name="cleanup_large">Large files</string>
+    <string name="cleanup_min_size">Minimum size (MiB)</string>
+    <string name="cleanup_invalid_size">Enter a positive integer</string>
+    <string name="cleanup_all">All</string>
+    <string name="cleanup_images">Images</string>
+    <string name="cleanup_videos">Videos</string>
+    <string name="cleanup_large_summary">%1$s ≥ %2$d MiB · %3$d files · %4$s</string>
+    <string name="cleanup_large_cancelled">Stopped. Tap Large files to run a new search.</string>
+    <string name="cleanup_large_warning">These files may be your only copies.</string>
 </resources>

@@ -18,6 +18,7 @@ import org.fossify.commons.helpers.NavigationIcon
 import org.fossify.gallery.R
 import org.fossify.gallery.databinding.ActivityGalleryCleanupBinding
 import org.fossify.gallery.databinding.ItemCleanupBinding
+import org.fossify.gallery.databinding.DialogLargeFilesBinding
 import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.favoritesDB
 import org.fossify.gallery.extensions.loadImage
@@ -32,7 +33,16 @@ class GalleryCleanupActivity : SimpleActivity() {
     private var task: Job? = null
     private var moving = false
     private var scope = ""
-    private var groups = emptyList<DuplicateGroup>()
+    private class Report(
+        val groups: List<DuplicateGroup> = emptyList(),
+        val large: List<CleanupItem> = emptyList()
+    ) {
+        val files get() = large.asSequence() + groups.asSequence().flatMap { it.files }
+        val bytes = large.sumOf { it.stamp.size } + groups.sumOf { it.savings }
+    }
+
+    private var report = Report()
+    private var filter = LargeFilter()
     private val selected = hashMapOf<String, Long>()
     private var selectedBytes = 0L
     private val adapter = Results()
@@ -46,9 +56,10 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.duplicates.setOnClickListener {
             if (task == null) scan() else task?.cancel()
         }
+        binding.large.setOnClickListener { chooseFilter() }
         binding.select.setOnClickListener {
             if (selected.isEmpty()) {
-                groups.forEach { group ->
+                report.groups.forEach { group ->
                     group.files.drop(1).filterNot { it.favorite }.forEach { selected[it.path] = it.stamp.size }
                 }
             } else selected.clear()
@@ -63,26 +74,24 @@ class GalleryCleanupActivity : SimpleActivity() {
         super.onResume()
         setupTopAppBar(binding.appbar, NavigationIcon.Arrow)
         updateTextColors(binding.content)
-        if (groups.isEmpty() || task != null) return
+        if (adapter.itemCount == 0 || task != null) return
         binding.trash.isEnabled = false
         // A preview can change favorites, edit media or hide a directory.
-        val snapshot = groups
+        val snapshot = report
         lifecycleScope.launch {
             val valid = withContext(Dispatchers.IO) {
                 runCatching {
                     val visible = StorageVisibility(applicationContext)
                     val checked = hashSetOf<String>()
                     val favorites = favoritesDB.getAllFavoritePaths().toHashSet()
-                    canReadIndex() && scope == indexScope() && snapshot.all { group ->
-                        group.files.all {
-                            val file = File(it.path)
-                            it.favorite == (it.path in favorites) && stamp(file) == it.stamp &&
-                                (!checked.add(file.parent.orEmpty()) || visible.file(file))
-                        }
+                    canReadIndex() && scope == indexScope() && snapshot.files.all {
+                        val file = File(it.path)
+                        it.favorite == (it.path in favorites) && stamp(file) == it.stamp &&
+                            (!checked.add(file.parent.orEmpty()) || visible.file(file))
                     }
                 }.getOrDefault(false)
             }
-            if (groups === snapshot) {
+            if (report === snapshot) {
                 if (!valid) clearResults(R.string.cleanup_changed)
                 binding.trash.isEnabled = true
                 binding.results.isVisible = true
@@ -97,7 +106,7 @@ class GalleryCleanupActivity : SimpleActivity() {
     }
 
     private fun clearResults(message: Int) {
-        groups = emptyList()
+        report = Report()
         selected.clear()
         selectedBytes = 0
         binding.status.setText(message)
@@ -108,6 +117,7 @@ class GalleryCleanupActivity : SimpleActivity() {
     private fun busy(value: Boolean) {
         binding.progress.isVisible = value
         binding.progress.isIndeterminate = true
+        binding.large.isEnabled = !value
         binding.duplicates.isEnabled = !moving
         binding.duplicates.setText(if (value && !moving) R.string.cleanup_pause else R.string.cleanup_duplicates)
     }
@@ -130,7 +140,49 @@ class GalleryCleanupActivity : SimpleActivity() {
         }
     }
 
-    private fun scan() {
+    private fun chooseFilter() {
+        val dialog = DialogLargeFilesBinding.inflate(layoutInflater)
+        dialog.minimum.setText(filter.mib.toString())
+        dialog.kind.check(when (filter.kind) {
+            MediaKind.ALL -> dialog.all.id
+            MediaKind.IMAGES -> dialog.images.id
+            MediaKind.VIDEOS -> dialog.videos.id
+        })
+        val picker = AlertDialog.Builder(this)
+            .setTitle(R.string.cleanup_large)
+            .setView(dialog.root)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+        picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val mib = dialog.minimum.text.toString().toIntOrNull()
+            if (mib == null || mib <= 0) {
+                dialog.minimum.error = getString(R.string.cleanup_invalid_size)
+                return@setOnClickListener
+            }
+            val kind = when (dialog.kind.checkedRadioButtonId) {
+                dialog.images.id -> MediaKind.IMAGES
+                dialog.videos.id -> MediaKind.VIDEOS
+                else -> MediaKind.ALL
+            }
+            filter = LargeFilter(mib, kind)
+            picker.dismiss()
+            scan(filter)
+        }
+    }
+
+    private fun summary(large: LargeFilter?): String {
+        if (large == null) return if (report.groups.isEmpty()) getString(R.string.cleanup_empty)
+            else getString(R.string.cleanup_summary, report.groups.size, report.bytes.formatSize())
+        val label = when (large.kind) {
+            MediaKind.ALL -> R.string.cleanup_all
+            MediaKind.IMAGES -> R.string.cleanup_images
+            MediaKind.VIDEOS -> R.string.cleanup_videos
+        }
+        return getString(R.string.cleanup_large_summary, getString(label), large.mib, report.large.size, report.bytes.formatSize())
+    }
+
+    private fun scan(large: LargeFilter? = null) {
         if (!canReadIndex()) {
             clearResults(R.string.cleanup_permission)
             return
@@ -140,6 +192,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.trash.isEnabled = true
         scope = indexScope()
         busy(true)
+        if (large != null) binding.duplicates.setText(android.R.string.cancel)
         task = lifecycleScope.launch {
             val job = coroutineContext.job
             var paused = false
@@ -147,19 +200,19 @@ class GalleryCleanupActivity : SimpleActivity() {
                 val (found, skipped) = withContext(Dispatchers.IO) {
                     val scan = StorageScan(applicationContext, { !job.isActive }, reporter(job, R.string.cleanup_progress))
                     scan.prepare()
-                    scan.duplicates() to scan.skipped
+                    val result = if (large == null) Report(groups = scan.duplicates()) else Report(large = scan.large(large))
+                    result to scan.skipped
                 }
                 check(canReadIndex() && indexScope() == scope)
-                groups = found
-                val summary = if (groups.isEmpty()) getString(R.string.cleanup_empty)
-                    else getString(R.string.cleanup_summary, groups.size, groups.sumOf { it.savings }.formatSize())
+                report = found
+                val summary = summary(large)
                 binding.status.text = if (skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, skipped)
                 adapter.submit()
                 binding.results.scrollToPosition(0)
                 updateSelection()
             } catch (_: CancellationException) {
-                paused = true
-                clearResults(R.string.cleanup_paused)
+                paused = large == null
+                clearResults(if (paused) R.string.cleanup_paused else R.string.cleanup_large_cancelled)
             } catch (_: Exception) {
                 clearResults(R.string.cleanup_failed)
             } finally {
@@ -171,7 +224,7 @@ class GalleryCleanupActivity : SimpleActivity() {
     }
 
     private fun updateSelection() {
-        binding.select.isVisible = groups.isNotEmpty() && (selected.isNotEmpty() || groups.first().savings > 0)
+        binding.select.isVisible = selected.isNotEmpty() || report.groups.isNotEmpty() && report.bytes > 0
         binding.select.setText(if (selected.isEmpty()) R.string.cleanup_select else R.string.cleanup_clear)
         binding.trash.isVisible = selected.isNotEmpty()
         binding.trash.text = getString(R.string.cleanup_trash, selected.size, selectedBytes.formatSize())
@@ -180,15 +233,16 @@ class GalleryCleanupActivity : SimpleActivity() {
     private fun confirm() {
         if (!directFiles()) return toast(R.string.cleanup_readonly)
         if (!config.useRecycleBin) return toast(R.string.cleanup_disabled)
-        val snapshot = groups
+        val snapshot = report
         val paths = selected.keys.toSet()
+        val warning = if (snapshot.large.isEmpty()) "" else getString(R.string.cleanup_large_warning) + "\n\n"
         AlertDialog.Builder(this)
-            .setMessage(getString(R.string.cleanup_confirm, paths.size, selectedBytes.formatSize()))
+            .setMessage(warning + getString(R.string.cleanup_confirm, paths.size, selectedBytes.formatSize()))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 handleDeletePasswordProtection {
-                    if (task == null && snapshot === groups && selected.keys == paths && scope == indexScope()) {
-                        move(groups.requests(paths))
+                    if (task == null && snapshot === report && selected.keys == paths && scope == indexScope()) {
+                        move(if (snapshot.large.isEmpty()) snapshot.groups.requests(paths) else largeRequests(snapshot.large, paths))
                     }
                 }
             }.show()
@@ -197,6 +251,7 @@ class GalleryCleanupActivity : SimpleActivity() {
     private fun move(requests: List<TrashRequest>) {
         moving = true
         clearResults(R.string.cleanup_sync)
+        binding.status.text = getString(R.string.cleanup_moving, 0, requests.size)
         busy(true)
         task = lifecycleScope.launch {
             val job = coroutineContext.job
@@ -216,38 +271,41 @@ class GalleryCleanupActivity : SimpleActivity() {
     }
 
     private class Holder(val row: ItemCleanupBinding) : RecyclerView.ViewHolder(row.root)
-    private class Row(val file: CleanupItem, val group: DuplicateGroup, val number: Int)
+    private class Row(val file: CleanupItem, val group: DuplicateGroup?, val number: Int)
 
     private inner class Results : RecyclerView.Adapter<Holder>() {
         private val rows = arrayListOf<Row>()
 
         fun submit() {
             rows.clear()
-            groups.forEachIndexed { index, group ->
+            report.groups.forEachIndexed { index, group ->
                 group.files.forEach { rows.add(Row(it, group, index + 1)) }
             }
             notifyDataSetChanged()
         }
 
-        override fun getItemCount() = rows.size
+        override fun getItemCount() = rows.size + report.large.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
             Holder(ItemCleanupBinding.inflate(LayoutInflater.from(parent.context), parent, false))
 
         override fun onBindViewHolder(holder: Holder, position: Int) = with(holder.row) {
-            val row = rows[position]
+            val row = rows.getOrNull(position) ?: Row(report.large[position], null, 0)
             val item = row.file
             val file = File(item.path)
             val text = getProperTextColor()
-            groupTitle.isVisible = row.group.files.first() === item
+            groupTitle.isVisible = row.group?.files?.first() === item
             groupTitle.setTextColor(getProperPrimaryColor())
-            groupTitle.text = getString(R.string.cleanup_group, row.number, row.group.files.size, item.stamp.size.formatSize())
+            if (row.group != null) groupTitle.text = getString(R.string.cleanup_group, row.number, row.group.files.size, item.stamp.size.formatSize())
             filename.setTextColor(text)
             filename.text = file.name
             folder.setTextColor(text)
             folder.text = file.parent
             info.setTextColor(getProperPrimaryColor())
-            info.isVisible = item.favorite
-            info.setText(R.string.cleanup_favorite)
+            info.isVisible = item.favorite || row.group == null
+            info.text = listOfNotNull(
+                item.stamp.size.formatSize().takeIf { row.group == null },
+                getString(R.string.cleanup_favorite).takeIf { item.favorite }
+            ).joinToString(" · ")
             loadImage(item.type, item.path, thumbnail, false, true, ROUNDED_CORNERS_SMALL, ObjectKey(item.stamp))
             preview.setOnClickListener {
                 if (!canReadIndex() || scope != indexScope()) return@setOnClickListener clearResults(R.string.cleanup_changed)
@@ -260,7 +318,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             choose.setOnClickListener {
                 if (choose.isChecked) {
                     selected[item.path] = item.stamp.size
-                    if (row.group.keeper(selected.keys) == null) {
+                    if (row.group != null && row.group.keeper(selected.keys) == null) {
                         selected.remove(item.path)
                         choose.isChecked = false
                         toast(R.string.cleanup_keep)

@@ -116,13 +116,13 @@ class DuplicateFinderTest {
             true
         }))
         assertFalse(File(request.item.path).exists())
-        assertEquals("image", File(request.keeper.path).readText())
+        assertEquals("image", File(requireNotNull(request.keeper).path).readText())
         assertEquals("image", bin.readText())
     }
 
     @Test fun replacedKeeperWithSameSizeAndTimestampStopsMove() {
         val request = request()
-        File(request.keeper.path).apply { writeText("other"); setLastModified(request.keeper.stamp.modified) }
+        File(requireNotNull(request.keeper).path).apply { writeText("other"); setLastModified(requireNotNull(request.keeper).stamp.modified) }
         assertFalse(copyToBin(request, bin, ::current, {}, { true }, { true }))
         assertTrue(File(request.item.path).exists())
         assertFalse(bin.exists())
