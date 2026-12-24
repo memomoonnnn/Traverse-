@@ -29,7 +29,7 @@ data class AlbumRow(
         Index(value = ["folder", "last_modified", "date_taken"], name = "modified_asc"),
         Index(value = ["folder", "last_modified", "date_taken"],
             orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.ASC], name = "modified_desc"),
-        Index("media_store_id")
+        Index("media_store_id"), Index("size")
     ]
 )
 data class FileRow(
@@ -37,6 +37,19 @@ data class FileRow(
     val folder: String,
     @Embedded val medium: Medium
 )
+
+// Path keys survive a folder rescan. Only reuse a digest after matching the live file stamp.
+@Entity(tableName = "file_digests")
+data class FileDigest(
+    @PrimaryKey val path: String,
+    val size: Long,
+    val modified: Long,
+    val changed: Long,
+    val sample: String,
+    val sha256: String?
+)
+
+data class StorageRow(val fileKey: Long, val folder: String, val full_path: String, val size: Long, val type: Int)
 
 data class FolderDates(
     val folder: String, val firstModified: Long, val lastModified: Long, val firstTaken: Long, val lastTaken: Long
@@ -89,6 +102,21 @@ abstract class IndexDao {
 
     @Query("SELECT COUNT(*) FROM files")
     abstract fun fileCount(): Int
+
+    @Query("""SELECT fileKey, folder, full_path, size, type FROM files
+        WHERE size = :size AND fileKey < :before AND size >= :minimum
+        UNION ALL SELECT fileKey, folder, full_path, size, type FROM files
+        WHERE size < :size AND size >= :minimum ORDER BY size DESC, fileKey DESC LIMIT :limit""")
+    abstract fun storagePage(size: Long, before: Long, minimum: Long, limit: Int): List<StorageRow>
+
+    @Query("SELECT * FROM file_digests WHERE path IN (:paths)")
+    abstract fun digests(paths: List<String>): List<FileDigest>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun saveDigests(rows: List<FileDigest>)
+
+    @Query("DELETE FROM file_digests WHERE NOT EXISTS (SELECT 1 FROM files WHERE full_path = file_digests.path)")
+    abstract fun pruneDigests()
 
     @Query("SELECT * FROM branches")
     abstract fun branches(): List<Branch>
@@ -175,7 +203,7 @@ abstract class IndexDao {
     }
 }
 
-@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class], version = 2, exportSchema = false)
+@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class, FileDigest::class], version = 3, exportSchema = false)
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun index(): IndexDao
 
@@ -189,6 +217,13 @@ abstract class IndexDatabase : RoomDatabase() {
             }
         }
 
+        private val migration2To3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX index_files_size ON files(size)")
+                db.execSQL("CREATE TABLE file_digests (path TEXT NOT NULL PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, changed INTEGER NOT NULL, sample TEXT NOT NULL, sha256 TEXT)")
+            }
+        }
+
         @Volatile private var resetInProcess = false
         @Volatile private var instance: IndexDatabase? = null
 
@@ -199,7 +234,7 @@ abstract class IndexDatabase : RoomDatabase() {
             instance ?: run {
                 if (!resetInProcess) files(context).recover()
                 Room.databaseBuilder(context.applicationContext, IndexDatabase::class.java, IndexFiles.NAME)
-                    .addMigrations(migration1To2)
+                    .addMigrations(migration1To2, migration2To3)
                     .build().also { instance = it }
             }
         }

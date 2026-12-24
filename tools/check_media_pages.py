@@ -13,6 +13,27 @@ MIGRATION = re.findall(r'db.execSQL\("([^"]+)"\)', Path(__file__).resolve().pare
     "app/src/main/kotlin/org/fossify/gallery/index/IndexDatabase.kt").read_text())
 
 
+def check_storage(db, count):
+    query = re.search(r'@Query\("""(SELECT fileKey, folder, full_path, size, type FROM files.*?)"""\)',
+                      Path(__file__).resolve().parents[1].joinpath(
+                          "app/src/main/kotlin/org/fossify/gallery/index/IndexDatabase.kt").read_text(), re.S)[1]
+    # Duplicate sizes must span page boundaries without skips or a quadratic rescan.
+    db.execute("UPDATE files SET size = fileKey % 13 WHERE folder = '/a'")
+    args = dict(size=2**63-1, before=2**63-1, minimum=3, limit=400)
+    plan = db.execute("EXPLAIN QUERY PLAN " + query, args).fetchall()
+    assert str(plan).count("SEARCH files USING INDEX index_files_size") == 2 and "TEMP" not in str(plan), plan
+    expected = sorted(range(1, count + 1), key=lambda key: (key % 13, key), reverse=True)
+    offset = 0
+    while rows := db.execute(query, args).fetchall():
+        assert [row[0] for row in rows] == expected[offset:offset + len(rows)]
+        offset += len(rows)
+        args.update(size=rows[-1][3], before=rows[-1][0])
+    assert offset == sum(key % 13 >= 3 for key in expected)
+    db.execute("INSERT INTO file_digests VALUES('/other/b', 1, 2, 3, 'sample', NULL)")
+    assert db.execute("SELECT COUNT(*) FROM file_digests").fetchone()[0] == 1
+    print(count, "storage pages OK", flush=True)
+
+
 def check_date_orders(db, original):
     assert len(QUERIES) == 8
     for mode, (first, next_page) in enumerate(zip(QUERIES[::2], QUERIES[1::2])):
@@ -65,7 +86,7 @@ def check(count):
                    (("/a", f"{i}.jpg", f"/a/{i}.jpg", "/a", i % 37, i % 29, i, i) for i in range(count)))
     db.execute("INSERT INTO files(folder, full_path, date_taken) VALUES('/other', '/other/b', 0)")
     # Upgrade a populated v1 database using the app's migration statements.
-    assert len(MIGRATION) == 4
+    assert len(MIGRATION) == 6
     with db:
         for statement in MIGRATION:
             db.execute(statement)
@@ -74,6 +95,7 @@ def check(count):
     assert len(expected) == count and sum(row[0] for row in expected) == count * (count + 1) // 2
     print(count, "legacy", legacy, flush=True)
     check_date_orders(db, expected)
+    check_storage(db, count)
     db.close()
 
 
