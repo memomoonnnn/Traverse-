@@ -333,4 +333,9 @@
     <string name="cleanup_locked">图库优化正在进行。要取消扫描并继续当前操作吗？</string>
     <string name="cleanup_cancel_and_continue">取消扫描并继续</string>
     <string name="cleanup_back">返回</string>
+
+    <string name="cleanup_notice_complete">%1$s · 扫描完成</string>
+    <string name="cleanup_notice_files">%1$d 个文件 · %2$s</string>
+    <string name="cleanup_notice_paused">已暂停</string>
+    <string name="cleanup_notice_open">返回应用</string>
 </resources>

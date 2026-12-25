@@ -369,4 +369,9 @@
     <string name="cleanup_locked">A gallery scan is in progress. Cancel the scan to continue with this action?</string>
     <string name="cleanup_cancel_and_continue">Cancel scan and continue</string>
     <string name="cleanup_back">Go back</string>
+
+    <string name="cleanup_notice_complete">%1$s · Scan complete</string>
+    <string name="cleanup_notice_files">%1$d files · %2$s</string>
+    <string name="cleanup_notice_paused">Paused</string>
+    <string name="cleanup_notice_open">Return to app</string>
 </resources>

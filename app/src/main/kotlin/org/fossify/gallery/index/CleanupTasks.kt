@@ -40,12 +40,13 @@ internal object CleanupTasks : DefaultLifecycleObserver {
     private var control: CleanupControl? = null
     private var job: Job? = null
     private var foreground = false
-    private var sequence = 0L
+    private var sequence = SystemClock.elapsedRealtimeNanos()
     private var browsingDelay = 3
 
     fun install(app: Context) {
         val lifecycle = ProcessLifecycleOwner.get().lifecycle
         lifecycle.addObserver(this)
+        main.launch { state.collect { CleanupNotifications.show(app, it) } }
         // Locking the display can leave an activity started even though it is no longer interactive.
         ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {

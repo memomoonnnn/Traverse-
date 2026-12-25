@@ -1,10 +1,14 @@
 package org.fossify.gallery.activities
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
@@ -41,6 +45,9 @@ class GalleryCleanupActivity : SimpleActivity() {
     private val selected = hashMapOf<String, Long>()
     private var selectedBytes = 0L
     private val adapter = Results()
+    private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) CleanupNotifications.show(applicationContext, CleanupTasks.state.value, force = true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -251,7 +258,14 @@ class GalleryCleanupActivity : SimpleActivity() {
             clearResults(R.string.cleanup_permission)
             return
         }
-        if (!CleanupTasks.start(this, mode, filter)) toast(R.string.cleanup_scan_busy)
+        if (!CleanupTasks.start(this, mode, filter)) return toast(R.string.cleanup_scan_busy)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            val preferences = getPreferences(MODE_PRIVATE)
+            if (!preferences.getBoolean("asked_notifications", false)) {
+                preferences.edit().putBoolean("asked_notifications", true).apply()
+                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     private fun updateSelection() {

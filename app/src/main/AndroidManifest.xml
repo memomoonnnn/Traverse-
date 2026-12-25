@@ -318,6 +318,10 @@
         </provider>
 
         <receiver
+            android:name=".index.CleanupActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".receivers.RefreshMediaReceiver"
             android:exported="true">
             <intent-filter>
