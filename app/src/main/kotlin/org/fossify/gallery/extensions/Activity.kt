@@ -101,6 +101,7 @@ fun Activity.launchGesturePlayer(path: String, extras: HashMap<String, Boolean> 
 }
 
 fun Activity.openEditor(path: String, forceChooser: Boolean = false) {
+    if (deferCleanupWrite { openEditor(path, forceChooser) }) return
     val newPath = path.removePrefix("file://")
     openEditorIntent(newPath, forceChooser, BuildConfig.APPLICATION_ID)
 }

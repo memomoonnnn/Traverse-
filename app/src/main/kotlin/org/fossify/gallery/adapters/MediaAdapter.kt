@@ -1,5 +1,7 @@
 package org.fossify.gallery.adapters
 
+import org.fossify.gallery.index.libraryIndex
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -244,6 +246,17 @@ class MediaAdapter(
     override fun actionItemPressed(id: Int) {
         if (selectedKeys.isEmpty()) {
             return
+        }
+        when (id) {
+            R.id.cab_rename, R.id.cab_edit, R.id.cab_hide, R.id.cab_unhide,
+            R.id.cab_restore_recycle_bin_files, R.id.cab_rotate_right, R.id.cab_rotate_left, R.id.cab_rotate_one_eighty,
+            R.id.cab_copy_to, R.id.cab_move_to, R.id.cab_fix_date_taken, R.id.cab_resize,
+            R.id.cab_delete -> if (activity.libraryIndex.cleanupLocked) {
+                val paths = getSelectedPaths()
+                if (activity.deferCleanupWrite {
+                        if (paths == getSelectedPaths()) actionItemPressed(id)
+                    }) return
+            }
         }
 
         when (id) {

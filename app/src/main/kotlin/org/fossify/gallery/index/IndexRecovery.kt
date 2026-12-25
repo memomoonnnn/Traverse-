@@ -46,9 +46,18 @@ internal class ScanGate {
         true
     }
 
-    fun endCleanup() = synchronized(state) {
+    private var deferred: ScanTrigger? = null
+
+    fun deferRefresh(verify: Boolean = false): Boolean = synchronized(state) {
+        if (!cleanupLocked) return false
+        if (verify || deferred == null) deferred = if (verify) ScanTrigger.VERIFY else ScanTrigger.PULL
+        true
+    }
+
+    fun endCleanup(): ScanTrigger? = synchronized(state) {
         check(cleanupLocked)
         cleanupLocked = false
+        deferred.also { deferred = null }
     }
 
     fun scan(stop: () -> Unit, cleanup: Boolean = false, work: () -> Boolean): Boolean {

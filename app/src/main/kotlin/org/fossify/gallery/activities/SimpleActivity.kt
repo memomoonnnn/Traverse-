@@ -1,6 +1,11 @@
 package org.fossify.gallery.activities
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.content.Intent
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.fossify.gallery.index.libraryIndex
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -27,7 +32,10 @@ open class SimpleActivity : BaseSimpleActivity() {
 
     private val changeHandler = Handler(Looper.getMainLooper())
     private var listening = false
-    private val refresh = Runnable { if (listening && !isDestroyed && !isFinishing) onMediaChanged() }
+    private var afterCleanup: Job? = null
+    private val refresh = Runnable {
+        if (listening && !isDestroyed && !isFinishing && !libraryIndex.deferRefresh()) onMediaChanged()
+    }
     protected open fun onMediaChanged() {}
 
     private val observer = object : ContentObserver(changeHandler) {
@@ -86,6 +94,12 @@ open class SimpleActivity : BaseSimpleActivity() {
     protected fun registerFileUpdateListener() {
         if (listening) return
         listening = true
+        afterCleanup = lifecycleScope.launch {
+            libraryIndex.afterCleanup.collect {
+                changeHandler.removeCallbacks(refresh)
+                changeHandler.post(refresh)
+            }
+        }
         try {
             contentResolver.registerContentObserver(Images.Media.EXTERNAL_CONTENT_URI, true, observer)
             contentResolver.registerContentObserver(Video.Media.EXTERNAL_CONTENT_URI, true, observer)
@@ -95,6 +109,8 @@ open class SimpleActivity : BaseSimpleActivity() {
 
     protected fun unregisterFileUpdateListener() {
         listening = false
+        afterCleanup?.cancel()
+        afterCleanup = null
         changeHandler.removeCallbacksAndMessages(null)
         try {
             contentResolver.unregisterContentObserver(observer)
@@ -103,6 +119,7 @@ open class SimpleActivity : BaseSimpleActivity() {
     }
 
     protected fun showAddIncludedFolderDialog(callback: () -> Unit) {
+        if (deferCleanupWrite { showAddIncludedFolderDialog(callback) }) return
         FilePickerDialog(this, config.lastFilepickerPath, false, config.shouldShowHidden, false, true) {
             config.lastFilepickerPath = it
             config.addIncludedFolder(it)

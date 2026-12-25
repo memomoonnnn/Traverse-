@@ -1,6 +1,8 @@
 package org.fossify.gallery.index
 
 import android.Manifest
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -54,11 +56,17 @@ internal class LibraryIndex private constructor(private val app: Context) {
     val cleanupLocked get() = gate.cleanupLocked
     fun beginCleanup() = gate.beginCleanup()
 
+    private val refreshed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val afterCleanup = refreshed.asSharedFlow()
+    fun deferRefresh(verify: Boolean = false) = gate.deferRefresh(verify)
+
     fun endCleanup() {
-        gate.endCleanup()
+        val deferred = gate.endCleanup()
         // Rediscover new media even if no observer was registered while the user was away.
         org.fossify.commons.helpers.ensureBackgroundThread {
-            if (app.canReadIndex()) sync(MediaFetcher(app), ScanTrigger.PULL)
+            if (app.canReadIndex() && sync(MediaFetcher(app), deferred ?: ScanTrigger.PULL) && deferred != null) {
+                refreshed.tryEmit(Unit)
+            }
         }
     }
 
@@ -120,7 +128,10 @@ internal class LibraryIndex private constructor(private val app: Context) {
         Diagnostics.event("scan=$id request=$trigger")
         // All-media paging can proceed against the frozen index. Directory callers must keep
         // their cached rows when no onChange callbacks are delivered.
-        if (cleanupLocked && trigger != ScanTrigger.CLEANUP) return trigger == ScanTrigger.ALL_MEDIA
+        if (trigger != ScanTrigger.CLEANUP && cleanupLocked) {
+            if (trigger == ScanTrigger.ALL_MEDIA) return true
+            if (trigger == ScanTrigger.OPEN || deferRefresh(trigger == ScanTrigger.VERIFY)) return false
+        }
         val ok = gate.scan(stop = fetcher::cancelScan, cleanup = trigger == ScanTrigger.CLEANUP) {
             Diagnostics.event("scan=$id enter waitMs=${SystemClock.elapsedRealtime() - start}")
             scan(id, fetcher, trigger, { fetcher.shouldStop || cancelled() }, imagesOnly, videosOnly, onChange)

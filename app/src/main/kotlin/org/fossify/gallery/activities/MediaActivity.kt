@@ -1,5 +1,6 @@
 package org.fossify.gallery.activities
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Bitmap
@@ -171,7 +172,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         binding.mediaRefreshLayout.setOnRefreshListener {
-            if (libraryIndex.cleanupLocked) {
+            if (libraryIndex.deferRefresh()) {
                 if (!mShowAll) libraryIndex.changed(mPath)
                 binding.mediaRefreshLayout.isRefreshing = false
                 toast(R.string.cleanup_queued)
@@ -620,6 +621,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun showFilterMediaDialog() {
+        if (deferCleanupWrite { showFilterMediaDialog() }) return
         FilterMediaDialog(this) {
             mLoadedInitialPhotos = false
             binding.mediaRefreshLayout.isRefreshing = true
@@ -629,6 +631,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun emptyRecycleBin() {
+        if (deferCleanupWrite { emptyRecycleBin() }) return
         showRecycleBinEmptyingDialog {
             emptyTheRecycleBin {
                 finish()
@@ -637,6 +640,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun emptyAndDisableRecycleBin() {
+        if (deferCleanupWrite { emptyAndDisableRecycleBin() }) return
         showRecycleBinEmptyingDialog {
             emptyAndDisableTheRecycleBin {
                 finish()
@@ -645,6 +649,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun restoreAllFiles() {
+        if (deferCleanupWrite { restoreAllFiles() }) return
         val paths = mMedia.filter { it is Medium }.map { (it as Medium).path } as ArrayList<String>
         showRestoreConfirmationDialog(paths.size) {
             restoreRecycleBinPaths(paths) {
@@ -686,6 +691,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun deleteDirectoryIfEmpty() {
+        if (libraryIndex.cleanupLocked) return
         if (config.deleteEmptyFolders) {
             val fileDirItem = FileDirItem(mPath, mPath.getFilenameFromPath(), true)
             if (!fileDirItem.isDownloadsFolder() && fileDirItem.isDirectory) {
@@ -980,12 +986,14 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun createNewFolder() {
+        if (deferCleanupWrite { createNewFolder() }) return
         CreateNewFolderDialog(this, mPath) {
             config.tempFolderPath = it
         }
     }
 
     private fun tryToggleTemporarilyShowHidden() {
+        if (deferCleanupWrite { tryToggleTemporarilyShowHidden() }) return
         if (config.temporarilyShowHidden) {
             toggleTemporarilyShowHidden(false)
         } else {

@@ -121,4 +121,16 @@ class IndexRecoveryTest {
         assertEquals(0L, ready.count)
         gate.endCleanup()
     }
+
+    @Test fun deferredPullsCoalesceAndNeverDowngradeVerification() {
+        val gate = ScanGate()
+        assertFalse(gate.deferRefresh())
+        assertTrue(gate.beginCleanup())
+        repeat(10) { assertTrue(gate.deferRefresh()) }
+        assertTrue(gate.deferRefresh(verify = true))
+        assertTrue(gate.deferRefresh())
+        assertEquals(ScanTrigger.VERIFY, gate.endCleanup())
+        assertTrue(gate.beginCleanup())
+        assertNull(gate.endCleanup())
+    }
 }

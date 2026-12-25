@@ -1,5 +1,7 @@
 package org.fossify.gallery.activities
 
+import org.fossify.gallery.index.libraryIndex
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.animation.Animator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -830,13 +832,21 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         }
     }
 
+    private fun deferViewerWrite(retry: () -> Unit): Boolean {
+        if (!libraryIndex.cleanupLocked) return false
+        val path = getCurrentPath()
+        return deferCleanupWrite { if (path == getCurrentPath()) retry() }
+    }
+
     private fun moveFileTo() {
+        if (deferViewerWrite { moveFileTo() }) return
         handleDeletePasswordProtection {
             checkMediaManagementAndCopy(false)
         }
     }
 
     private fun checkMediaManagementAndCopy(isCopyOperation: Boolean) {
+        if (deferViewerWrite { checkMediaManagementAndCopy(isCopyOperation) }) return
         handleMediaManagementPrompt {
             copyMoveTo(isCopyOperation)
         }
@@ -882,6 +892,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun toggleFileVisibility(hide: Boolean, callback: (() -> Unit)? = null) {
+        if (deferViewerWrite { toggleFileVisibility(hide, callback) }) return
         toggleFileVisibility(getCurrentPath(), hide) {
             val newFileName = it.getFilenameFromPath()
             binding.mediumViewerToolbar.title = newFileName
@@ -898,6 +909,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun rotateImage(degrees: Int) {
+        if (deferViewerWrite { rotateImage(degrees) }) return
         val currentPath = getCurrentPath()
         if (needsStupidWritePermissions(currentPath)) {
             handleSAFDialog(currentPath) {
@@ -934,6 +946,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun saveImageAs() {
+        if (deferViewerWrite { saveImageAs() }) return
         val currPath = getCurrentPath()
         SaveAsDialog(this, currPath, false) {
             val newPath = it
@@ -1223,12 +1236,14 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun restoreFile() {
+        if (deferViewerWrite { restoreFile() }) return
         restoreRecycleBinPath(getCurrentPath()) {
             refreshViewPager()
         }
     }
 
     private fun resizeImage() {
+        if (deferViewerWrite { resizeImage() }) return
         val oldPath = getCurrentPath()
         launchResizeImageDialog(oldPath)
     }
@@ -1242,6 +1257,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun checkDeleteConfirmation() {
+        if (deferViewerWrite { checkDeleteConfirmation() }) return
         if (getCurrentMedium() == null) {
             return
         }
@@ -1339,6 +1355,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun checkMediaManagementAndRename() {
+        if (deferViewerWrite { checkMediaManagementAndRename() }) return
         handleMediaManagementPrompt {
             renameFile()
         }
@@ -1456,6 +1473,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun deleteDirectoryIfEmpty() {
+        if (libraryIndex.cleanupLocked) return
         if (config.deleteEmptyFolders) {
             val fileDirItem = FileDirItem(mDirectory, mDirectory.getFilenameFromPath(), File(mDirectory).isDirectory)
             if (!fileDirItem.isDownloadsFolder() && fileDirItem.isDirectory) {

@@ -1,5 +1,6 @@
 package org.fossify.gallery.activities
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -378,6 +379,7 @@ class EditActivity : BaseCropActivity() {
     }
 
     private fun startSaveFlow(overwrite: Boolean) {
+        if (deferCleanupWrite { startSaveFlow(overwrite) }) return
         overwriteRequested = overwrite
         setOldExif()
         when {

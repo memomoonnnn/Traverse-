@@ -1,5 +1,6 @@
 package org.fossify.gallery.adapters
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.Menu
@@ -114,6 +115,7 @@ class ManageHiddenFoldersAdapter(
     }
 
     private fun tryUnhideFolders() {
+        if (activity.deferCleanupWrite { tryUnhideFolders() }) return
         val removeFolders = ArrayList<String>(selectedKeys.size)
 
         val sdCardPaths = ArrayList<String>()

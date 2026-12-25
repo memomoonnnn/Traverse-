@@ -1,5 +1,6 @@
 package org.fossify.gallery.adapters
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.view.*
 import androidx.appcompat.widget.PopupMenu
 import org.fossify.commons.activities.BaseSimpleActivity
@@ -110,6 +111,7 @@ class ManageFoldersAdapter(
     }
 
     private fun removeSelection() {
+        if (activity.deferCleanupWrite { removeSelection() }) return
         val removeFolders = ArrayList<String>(selectedKeys.size)
         val positions = getSelectedItemPositions()
 

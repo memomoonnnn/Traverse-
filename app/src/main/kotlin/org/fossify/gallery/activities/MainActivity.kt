@@ -1,5 +1,6 @@
 package org.fossify.gallery.activities
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
@@ -222,7 +223,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         )
 
         binding.directoriesRefreshLayout.setOnRefreshListener {
-            if (libraryIndex.cleanupLocked) {
+            if (libraryIndex.deferRefresh()) {
                 binding.directoriesRefreshLayout.isRefreshing = false
                 toast(R.string.cleanup_queued)
             } else getDirectories(ScanTrigger.PULL)
@@ -529,6 +530,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun removeTempFolder() {
+        if (libraryIndex.cleanupLocked) return
         if (config.tempFolderPath.isNotEmpty()) {
             val newFolder = File(config.tempFolderPath)
             if (getDoesFilePathExist(newFolder.absolutePath) && newFolder.isDirectory) {
@@ -551,6 +553,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun checkOTGPath() {
+        if (libraryIndex.cleanupLocked) return
         ensureBackgroundThread {
             if (!config.wasOTGHandled && hasPermission(getPermissionToRequest()) && hasOTGConnected() && config.OTGPath.isEmpty()) {
                 getStorageDirectories().firstOrNull {
@@ -567,6 +570,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun checkDefaultSpamFolders() {
+        if (libraryIndex.cleanupLocked) return
         if (!config.spamFoldersChecked) {
             val spamFolders = arrayListOf(
                 "/storage/emulated/0/Android/data/com.facebook.orca/files/stickers"
@@ -703,6 +707,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun showFilterMediaDialog() {
+        if (deferCleanupWrite { showFilterMediaDialog() }) return
         FilterMediaDialog(this) {
             mLastMediaFetcher?.shouldStop = true
             binding.directoriesRefreshLayout.isRefreshing = true
@@ -736,6 +741,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun tryToggleTemporarilyShowHidden() {
+        if (deferCleanupWrite { tryToggleTemporarilyShowHidden() }) return
         if (config.temporarilyShowHidden) {
             toggleTemporarilyShowHidden(false)
         } else {
@@ -758,6 +764,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun tryToggleTemporarilyShowExcluded() {
+        if (deferCleanupWrite { tryToggleTemporarilyShowExcluded() }) return
         if (config.temporarilyShowExcluded) {
             toggleTemporarilyShowExcluded(false)
         } else {
@@ -940,6 +947,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun createNewFolder() {
+        if (deferCleanupWrite { createNewFolder() }) return
         FilePickerDialog(this, internalStoragePath, false, config.shouldShowHidden, false, true) {
             CreateNewFolderDialog(this, it) {
                 config.tempFolderPath = it
@@ -1358,10 +1366,12 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun checkRecycleBinItems() {
+        if (libraryIndex.cleanupLocked) return
         if (config.useRecycleBin && config.lastBinCheck < System.currentTimeMillis() - DAY_SECONDS * 1000) {
             config.lastBinCheck = System.currentTimeMillis()
             Handler().postDelayed({
                 ensureBackgroundThread {
+                    if (libraryIndex.cleanupLocked) return@ensureBackgroundThread
                     try {
                         val filesToDelete = mediaDB.getOldRecycleBinItems(
                             System.currentTimeMillis() - MONTH_MILLISECONDS
@@ -1382,6 +1392,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     // /storage/emulated/0/Android/data/com.facebook.orca/files/stickers/175139712676531/209575122566323
     // /storage/emulated/0/Android/data/com.facebook.orca/files/stickers/497837993632037/499671223448714
     private fun excludeSpamFolders(dirs: List<Directory>) {
+        if (libraryIndex.cleanupLocked) return
         ensureBackgroundThread {
             try {
                 val internalPath = internalStoragePath

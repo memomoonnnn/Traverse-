@@ -1,5 +1,6 @@
 package org.fossify.gallery.activities
 
+import org.fossify.gallery.extensions.deferCleanupWrite
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -71,8 +72,11 @@ class SettingsActivity : SimpleActivity() {
                 toast(org.fossify.commons.R.string.system_service_disabled)
             }
         }
-        binding.settingsIndexRefreshHolder.setOnClickListener { runIndexAction(initialize = false) }
+        binding.settingsIndexRefreshHolder.setOnClickListener {
+            if (libraryIndex.deferRefresh(verify = true)) toast(R.string.cleanup_queued) else runIndexAction(initialize = false)
+        }
         binding.settingsIndexInitializeHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             ConfirmationDialog(
                 activity = this,
                 message = getString(R.string.index_initialize_confirm),
@@ -323,6 +327,7 @@ class SettingsActivity : SimpleActivity() {
         binding.settingsFileLoadingPriorityHolder.beGoneIf(isRPlus() && !isExternalStorageManager())
         binding.settingsFileLoadingPriority.text = getFileLoadingPriorityText()
         binding.settingsFileLoadingPriorityHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             val items = arrayListOf(
                 RadioItem(PRIORITY_SPEED, getString(R.string.speed)),
                 RadioItem(PRIORITY_COMPROMISE, getString(R.string.compromise)),
@@ -353,6 +358,7 @@ class SettingsActivity : SimpleActivity() {
         }
 
         binding.settingsManageIncludedFoldersHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             if (isRPlus() && !isExternalStorageManager()) {
                 GrantAllFilesDialog(this)
             } else {
@@ -363,6 +369,7 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupManageExcludedFolders() {
         binding.settingsManageExcludedFoldersHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             handleExcludedFolderPasswordProtection {
                 startActivity(Intent(this, ExcludedFoldersActivity::class.java))
             }
@@ -372,6 +379,7 @@ class SettingsActivity : SimpleActivity() {
     private fun setupManageHiddenFolders() {
         binding.settingsManageHiddenFoldersHolder.beGoneIf(isQPlus())
         binding.settingsManageHiddenFoldersHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             handleHiddenFolderPasswordProtection {
                 startActivity(Intent(this, HiddenFoldersActivity::class.java))
             }
@@ -388,6 +396,7 @@ class SettingsActivity : SimpleActivity() {
 
         binding.settingsShowHiddenItems.isChecked = config.showHiddenMedia
         binding.settingsShowHiddenItemsHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             if (isRPlus() && !isExternalStorageManager()) {
                 GrantAllFilesDialog(this)
             } else if (config.showHiddenMedia) {
@@ -574,6 +583,7 @@ class SettingsActivity : SimpleActivity() {
         binding.settingsHiddenItemPasswordProtectionHolder.beGoneIf(isRPlus() && !isExternalStorageManager())
         binding.settingsHiddenItemPasswordProtection.isChecked = config.isHiddenPasswordProtectionOn
         binding.settingsHiddenItemPasswordProtectionHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             val tabToShow = if (config.isHiddenPasswordProtectionOn) config.hiddenProtectionType else SHOW_ALL_TABS
             SecurityDialog(this, config.hiddenPasswordHash, tabToShow) { hash, type, success ->
                 if (success) {
@@ -597,6 +607,7 @@ class SettingsActivity : SimpleActivity() {
         binding.settingsExcludedItemPasswordProtectionHolder.beGoneIf(binding.settingsHiddenItemPasswordProtectionHolder.isVisible())
         binding.settingsExcludedItemPasswordProtection.isChecked = config.isExcludedPasswordProtectionOn
         binding.settingsExcludedItemPasswordProtectionHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             val tabToShow = if (config.isExcludedPasswordProtectionOn) config.excludedProtectionType else SHOW_ALL_TABS
             SecurityDialog(this, config.excludedPasswordHash, tabToShow) { hash, type, success ->
                 if (success) {
@@ -888,6 +899,7 @@ class SettingsActivity : SimpleActivity() {
         updateRecycleBinButtons()
         binding.settingsUseRecycleBin.isChecked = config.useRecycleBin
         binding.settingsUseRecycleBinHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             binding.settingsUseRecycleBin.toggle()
             config.useRecycleBin = binding.settingsUseRecycleBin.isChecked
             updateRecycleBinButtons()
@@ -941,6 +953,7 @@ class SettingsActivity : SimpleActivity() {
         }
 
         binding.settingsEmptyRecycleBinHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             if (mRecycleBinContentSize == 0L) {
                 toast(org.fossify.commons.R.string.recycle_bin_empty)
             } else {
@@ -1176,6 +1189,7 @@ class SettingsActivity : SimpleActivity() {
 
     private fun setupImportSettings() {
         binding.settingsImportHolder.setOnClickListener {
+            if (deferCleanupWrite { it.performClick() }) return@setOnClickListener
             if (isQPlus()) {
                 Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)

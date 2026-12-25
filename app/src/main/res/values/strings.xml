@@ -365,4 +365,8 @@
     <string name="cleanup_scan_busy">Another scan or index reset is in progress.</string>
     <string name="cleanup_waiting">Checking results…</string>
     <string name="cleanup_queued">The index will refresh after the scan.</string>
+
+    <string name="cleanup_locked">A gallery scan is in progress. Cancel the scan to continue with this action?</string>
+    <string name="cleanup_cancel_and_continue">Cancel scan and continue</string>
+    <string name="cleanup_back">Go back</string>
 </resources>

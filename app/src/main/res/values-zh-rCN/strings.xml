@@ -329,4 +329,8 @@
     <string name="cleanup_scan_busy">已有扫描任务或索引正在初始化。</string>
     <string name="cleanup_waiting">正在核对结果…</string>
     <string name="cleanup_queued">扫描结束后将刷新索引。</string>
+
+    <string name="cleanup_locked">图库优化正在进行。要取消扫描并继续当前操作吗？</string>
+    <string name="cleanup_cancel_and_continue">取消扫描并继续</string>
+    <string name="cleanup_back">返回</string>
 </resources>
