@@ -116,6 +116,9 @@ android {
         getByName("main").java.directories.add("src/main/kotlin")
     }
 
+    // Startup tests need the manifest after merging Commons and AndroidX.
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     compileOptions {
         val currentJavaVersionFromLibs =
             JavaVersion.valueOf(libs.versions.app.build.javaVersion.get())
