@@ -1,7 +1,10 @@
 package org.fossify.gallery.index
 
 import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // Keep the request outside SQLite. A blocked provider or corrupt database may require a cold start.
 internal class IndexFiles(databaseDir: File, noBackupDir: File) {
@@ -27,7 +30,7 @@ internal class IndexFiles(databaseDir: File, noBackupDir: File) {
 
 // Waiting scans must never resume with a snapshot from before a reset.
 internal class ScanGate {
-    private val writer = Any()
+    private val writer = ReentrantLock()
     private val state = Any()
     private val resetting = AtomicBoolean(false)
     val isResetting get() = resetting.get()
@@ -60,21 +63,26 @@ internal class ScanGate {
         deferred.also { deferred = null }
     }
 
-    fun scan(stop: () -> Unit, cleanup: Boolean = false, work: () -> Boolean): Boolean {
+    fun scan(stop: () -> Unit, cleanup: Boolean = false, cancelled: () -> Boolean = { false }, work: () -> Boolean): Boolean {
         val ticket = synchronized(state) {
             if (isResetting || cleanupLocked != cleanup) return false
             generation
         }
-        return synchronized(writer) {
+        if (cleanup) {
+            // Cancellation must not wait for an unrelated refresh or interrupt its writer.
+            do {
+                if (cancelled()) return false
+            } while (!writer.tryLock(100, TimeUnit.MILLISECONDS))
+        } else writer.lock()
+        try {
             synchronized(state) {
                 if (isResetting || ticket != generation || cleanupLocked != cleanup) return false
                 stopActive = stop
             }
-            try {
-                work()
-            } finally {
-                synchronized(state) { stopActive = null }
-            }
+            return work()
+        } finally {
+            synchronized(state) { stopActive = null }
+            writer.unlock()
         }
     }
 
@@ -90,7 +98,7 @@ internal class ScanGate {
                 stopActive
             }
             stop?.invoke()
-            synchronized(writer) { replace() }
+            writer.withLock { replace() }
             return true
         } finally {
             recorded = false

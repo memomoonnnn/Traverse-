@@ -122,6 +122,39 @@ class IndexRecoveryTest {
         gate.endCleanup()
     }
 
+    @Test(timeout = 5000)
+    fun cancelledCleanupLeavesQueueBeforeExistingWriterFinishes() {
+        val gate = ScanGate()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val existing = thread(isDaemon = true) {
+            gate.scan({}) { started.countDown(); release.await(); true }
+        }
+        try {
+            assertTrue(started.await(1, TimeUnit.SECONDS))
+            assertTrue(gate.beginCleanup())
+            val control = CleanupControl(true)
+            val waiting = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            val queued = thread(isDaemon = true) {
+                val ran = gate.scan({}, cleanup = true, cancelled = {
+                    control.cancelled().also { waiting.countDown() }
+                }) { true }
+                if (!ran) finished.countDown()
+            }
+            assertTrue(waiting.await(1, TimeUnit.SECONDS))
+            control.cancel()
+            assertTrue(finished.await(1, TimeUnit.SECONDS))
+            queued.join()
+            gate.endCleanup()
+            assertFalse(gate.cleanupLocked)
+            assertTrue(existing.isAlive)
+        } finally {
+            release.countDown()
+            existing.join()
+        }
+    }
+
     @Test fun deferredPullsCoalesceAndNeverDowngradeVerification() {
         val gate = ScanGate()
         assertFalse(gate.deferRefresh())

@@ -132,7 +132,7 @@ internal class LibraryIndex private constructor(private val app: Context) {
             if (trigger == ScanTrigger.ALL_MEDIA) return true
             if (trigger == ScanTrigger.OPEN || deferRefresh(trigger == ScanTrigger.VERIFY)) return false
         }
-        val ok = gate.scan(stop = fetcher::cancelScan, cleanup = trigger == ScanTrigger.CLEANUP) {
+        val ok = gate.scan(stop = fetcher::cancelScan, cleanup = trigger == ScanTrigger.CLEANUP, cancelled = cancelled) {
             Diagnostics.event("scan=$id enter waitMs=${SystemClock.elapsedRealtime() - start}")
             scan(id, fetcher, trigger, { fetcher.shouldStop || cancelled() }, imagesOnly, videosOnly, onChange)
         }
