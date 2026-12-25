@@ -67,6 +67,7 @@ class IndexRecoveryTest {
         }
         assertTrue(stopped.await(1, TimeUnit.SECONDS))
         assertTrue(gate.isResetting)
+        assertFalse(gate.beginCleanup())
         assertFalse(gate.scan({}) { true })
         assertFalse(gate.reset({}, {}))
         assertEquals(listOf("remember", "stop"), events)
@@ -83,5 +84,41 @@ class IndexRecoveryTest {
         assertTrue(runCatching { gate.reset({}, { error("I/O failure") }) }.isFailure)
         assertFalse(gate.isResetting)
         assertTrue(gate.reset({}, {}))
+    }
+
+    @Test fun cleanupReservesOnlyIndexWritesAndCannotSurviveProcessRestart() {
+        val gate = ScanGate()
+        assertFalse(gate.scan({}, cleanup = true) { true })
+        assertTrue(gate.beginCleanup())
+        assertFalse(gate.beginCleanup())
+        assertTrue(gate.cleanupLocked)
+        assertFalse(gate.scan({}) { error("unexpected update") })
+        assertFalse(gate.reset({ error("must not write the reset marker") }, {}))
+        assertTrue(gate.scan({}, cleanup = true) { true })
+        assertFalse(ScanGate().cleanupLocked)
+        gate.endCleanup()
+        assertTrue(gate.scan({}) { true })
+        assertTrue(gate.reset({}, {}))
+    }
+
+    @Test(timeout = 5000)
+    fun cleanupWaitsForCurrentWriterButOtherRequestsReturnImmediately() {
+        val gate = ScanGate()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = thread(isDaemon = true) {
+            gate.scan({}) { started.countDown(); release.await(); true }
+        }
+        assertTrue(started.await(1, TimeUnit.SECONDS))
+        assertTrue(gate.beginCleanup())
+        val ready = CountDownLatch(1)
+        val second = thread(isDaemon = true) { gate.scan({}, cleanup = true) { ready.countDown(); true } }
+        assertFalse(gate.scan({}) { true })
+        assertEquals(1L, ready.count)
+        release.countDown()
+        first.join()
+        second.join()
+        assertEquals(0L, ready.count)
+        gate.endCleanup()
     }
 }

@@ -36,14 +36,29 @@ internal class ScanGate {
     private var generation = 0L
     private var stopActive: (() -> Unit)? = null
 
-    fun scan(stop: () -> Unit, work: () -> Boolean): Boolean {
+    @Volatile var cleanupLocked = false
+        private set
+
+    // Reserve the next writer for preparation. No thread holds a DB transaction during hashing.
+    fun beginCleanup(): Boolean = synchronized(state) {
+        if (isResetting || cleanupLocked) return false
+        cleanupLocked = true
+        true
+    }
+
+    fun endCleanup() = synchronized(state) {
+        check(cleanupLocked)
+        cleanupLocked = false
+    }
+
+    fun scan(stop: () -> Unit, cleanup: Boolean = false, work: () -> Boolean): Boolean {
         val ticket = synchronized(state) {
-            if (isResetting) return false
+            if (isResetting || cleanupLocked != cleanup) return false
             generation
         }
         return synchronized(writer) {
             synchronized(state) {
-                if (isResetting || ticket != generation) return false
+                if (isResetting || ticket != generation || cleanupLocked != cleanup) return false
                 stopActive = stop
             }
             try {
@@ -55,7 +70,9 @@ internal class ScanGate {
     }
 
     fun reset(remember: () -> Unit, replace: () -> Unit): Boolean {
-        if (!resetting.compareAndSet(false, true)) return false
+        synchronized(state) {
+            if (cleanupLocked || !resetting.compareAndSet(false, true)) return false
+        }
         try {
             remember()
             recorded = true

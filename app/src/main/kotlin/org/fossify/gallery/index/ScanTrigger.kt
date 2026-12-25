@@ -1,7 +1,7 @@
 package org.fossify.gallery.index
 
 internal enum class ScanTrigger {
-    OPEN, PULL, CONFIG, EDIT, ALL_MEDIA, OBSERVER, JOB, VERIFY, RESET
+    OPEN, PULL, CONFIG, EDIT, ALL_MEDIA, OBSERVER, JOB, VERIFY, RESET, CLEANUP
 }
 
 // Evaluate after entering the writer gate. A foreground refresh may already have processed

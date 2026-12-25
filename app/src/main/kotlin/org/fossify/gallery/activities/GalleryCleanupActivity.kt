@@ -89,7 +89,7 @@ class GalleryCleanupActivity : SimpleActivity() {
                     val visible = StorageVisibility(applicationContext)
                     val checked = hashSetOf<String>()
                     val favorites = favoritesDB.getAllFavoritePaths().toHashSet()
-                    canReadIndex() && scope == indexScope() && snapshot.files.all {
+                    canReadIndex() && scope == indexScope(persistentOnly = true) && snapshot.files.all {
                         val file = File(it.path)
                         it.favorite == (it.path in favorites) && stamp(file) == it.stamp &&
                             (!checked.add(file.parent.orEmpty()) || visible.file(file))
@@ -202,7 +202,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         clearResults(R.string.cleanup_sync)
         binding.results.isVisible = true
         binding.trash.isEnabled = true
-        scope = indexScope()
+        scope = indexScope(persistentOnly = true)
         busy(true)
         if (mode != Mode.DUPLICATES) binding.duplicates.setText(android.R.string.cancel)
         task = lifecycleScope.launch {
@@ -210,17 +210,23 @@ class GalleryCleanupActivity : SimpleActivity() {
             var paused = false
             try {
                 val (found, skipped) = withContext(Dispatchers.IO) {
-                    val scan = StorageScan(applicationContext, { !job.isActive }, reporter(job, R.string.cleanup_progress))
-                    scan.prepare()
-                    val result = when (mode) {
-                        Mode.STATS -> Report(stats = scan.statistics())
-                        Mode.DUPLICATES -> Report(groups = scan.duplicates())
-                        Mode.LARGE -> Report(large = scan.large(filter))
+                    val index = applicationContext.libraryIndex
+                    check(index.beginCleanup())
+                    try {
+                        val scan = StorageScan(applicationContext, { !job.isActive }, reporter(job, R.string.cleanup_progress))
+                        scan.prepare()
+                        val result = when (mode) {
+                            Mode.STATS -> Report(stats = scan.statistics())
+                            Mode.DUPLICATES -> Report(groups = scan.duplicates())
+                            Mode.LARGE -> Report(large = scan.large(filter))
+                        }
+                        scan.validate()
+                        result to scan.skipped
+                    } finally {
+                        index.endCleanup()
                     }
-                    scan.validate()
-                    result to scan.skipped
                 }
-                check(canReadIndex() && indexScope() == scope)
+                check(canReadIndex() && indexScope(persistentOnly = true) == scope)
                 report = found
                 val summary = summary(mode)
                 binding.status.text = if (skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, skipped)
@@ -258,7 +264,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 handleDeletePasswordProtection {
-                    if (task == null && snapshot === report && selected.keys == paths && scope == indexScope()) {
+                    if (task == null && snapshot === report && selected.keys == paths && scope == indexScope(persistentOnly = true)) {
                         move(if (snapshot.large.isEmpty()) snapshot.groups.requests(paths) else largeRequests(snapshot.large, paths))
                     }
                 }
@@ -325,7 +331,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             ).joinToString(" · ")
             loadImage(item.type, item.path, thumbnail, false, true, ROUNDED_CORNERS_SMALL, ObjectKey(item.stamp))
             preview.setOnClickListener {
-                if (!canReadIndex() || scope != indexScope()) return@setOnClickListener clearResults(R.string.cleanup_changed)
+                if (!canReadIndex() || scope != indexScope(persistentOnly = true)) return@setOnClickListener clearResults(R.string.cleanup_changed)
                 startActivity(Intent(this@GalleryCleanupActivity, ViewPagerActivity::class.java)
                     .putExtra(PATH, item.path).putExtra(SHOW_ALL, false).putExtra(IS_FROM_GALLERY, true))
             }

@@ -56,7 +56,8 @@ internal class StorageScan(
     private val progress: (Int, Int) -> Unit
 ) {
     private val index = app.libraryIndex
-    private val scope = app.indexScope()
+    private lateinit var scope: String
+    private val access = app.indexScope(persistentOnly = true)
     private val visibility = StorageVisibility(app)
     private val allowed = hashMapOf<String, Boolean>()
     private val favorites by lazy { app.favoritesDB.getAllFavoritePaths().toHashSet() }
@@ -68,10 +69,11 @@ internal class StorageScan(
         private set
 
     fun prepare() {
-        check(app.canReadIndex() && index.sync(MediaFetcher(app), ScanTrigger.ALL_MEDIA, cancelled))
+        check(app.canReadIndex() && index.sync(MediaFetcher(app), ScanTrigger.CLEANUP, cancelled))
         index.storageRead {
             val state = it.state()
-            check(state?.status == "ready" && state.scope == scope)
+            check(state?.status == "ready" && state.scope == app.indexScope())
+            scope = state.scope
             source = it
             revision = it.orders.revision
             total = it.fileCount()
@@ -94,7 +96,7 @@ internal class StorageScan(
         var key = Long.MAX_VALUE
         do {
             checkActive()
-            check(app.indexScope() == scope)
+            check(app.indexScope(persistentOnly = true) == access)
             val page = read { it.storagePage(size, key, minimum, 400) }
             for (row in page) {
                 checkActive()
@@ -119,7 +121,7 @@ internal class StorageScan(
             checkActive()
             check(!visible || current.folder(folder))
         }
-        check(app.indexScope() == scope)
+        check(app.indexScope(persistentOnly = true) == access)
         read { check(it.state()?.scope == scope) }
     }
 

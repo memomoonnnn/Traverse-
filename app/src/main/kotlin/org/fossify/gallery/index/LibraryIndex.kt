@@ -51,6 +51,17 @@ internal class LibraryIndex private constructor(private val app: Context) {
     private val gate = ScanGate()
     private val requests = AtomicLong()
     private val connections = ReentrantReadWriteLock()
+    val cleanupLocked get() = gate.cleanupLocked
+    fun beginCleanup() = gate.beginCleanup()
+
+    fun endCleanup() {
+        gate.endCleanup()
+        // Rediscover new media even if no observer was registered while the user was away.
+        org.fossify.commons.helpers.ensureBackgroundThread {
+            if (app.canReadIndex()) sync(MediaFetcher(app), ScanTrigger.PULL)
+        }
+    }
+
     val resetting get() = gate.isResetting
     val resetRecorded get() = gate.recorded
     private val dao get() = IndexDatabase.get(app).index()
@@ -65,7 +76,11 @@ internal class LibraryIndex private constructor(private val app: Context) {
     fun moved(oldPath: String, newPath: String) {
         changed(File(oldPath).parent.orEmpty())
         changed(File(newPath).parent.orEmpty())
-        connections.read { dao.moveFile(oldPath, newPath) }
+        // An external move can still finish after the UI has been locked. Keep both dirty paths.
+        gate.scan(stop = {}) {
+            connections.read { dao.moveFile(oldPath, newPath) }
+            true
+        }
     }
 
     fun info(): IndexInfo = connections.read {
@@ -103,7 +118,10 @@ internal class LibraryIndex private constructor(private val app: Context) {
         val id = requests.incrementAndGet()
         val start = SystemClock.elapsedRealtime()
         Diagnostics.event("scan=$id request=$trigger")
-        val ok = gate.scan(stop = fetcher::cancelScan) {
+        // All-media paging can proceed against the frozen index. Directory callers must keep
+        // their cached rows when no onChange callbacks are delivered.
+        if (cleanupLocked && trigger != ScanTrigger.CLEANUP) return trigger == ScanTrigger.ALL_MEDIA
+        val ok = gate.scan(stop = fetcher::cancelScan, cleanup = trigger == ScanTrigger.CLEANUP) {
             Diagnostics.event("scan=$id enter waitMs=${SystemClock.elapsedRealtime() - start}")
             scan(id, fetcher, trigger, { fetcher.shouldStop || cancelled() }, imagesOnly, videosOnly, onChange)
         }
@@ -397,10 +415,11 @@ internal fun Context.canReadIndex(): Boolean {
         checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
 }
 
-internal fun Context.indexScope(): String {
+internal fun Context.indexScope(persistentOnly: Boolean = false): String {
     val c = config
     return listOf(
-        c.filterMedia, c.shouldShowHidden, c.temporarilyShowExcluded, c.fileLoadingPriority,
+        c.filterMedia, if (persistentOnly) c.showHiddenMedia else c.shouldShowHidden,
+        !persistentOnly && c.temporarilyShowExcluded, c.fileLoadingPriority,
         c.includedFolders.sorted(), c.excludedFolders.sorted(), c.showThumbnailVideoDuration,
         directFiles(), canReadIndex()
     ).joinToString("|").let { value ->
