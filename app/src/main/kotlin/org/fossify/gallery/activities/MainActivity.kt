@@ -221,7 +221,12 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             padBottomImeAndSystem = listOf(binding.directoriesGrid)
         )
 
-        binding.directoriesRefreshLayout.setOnRefreshListener { getDirectories(ScanTrigger.PULL) }
+        binding.directoriesRefreshLayout.setOnRefreshListener {
+            if (libraryIndex.cleanupLocked) {
+                binding.directoriesRefreshLayout.isRefreshing = false
+                toast(R.string.cleanup_queued)
+            } else getDirectories(ScanTrigger.PULL)
+        }
         storeStateVariables()
         checkWhatsNewDialog()
 
@@ -275,6 +280,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     override fun onResume() {
         super.onResume()
+        org.fossify.gallery.index.CleanupTasks.browsing(3)
         foreground = true
         registerFileUpdateListener()
         updateMenuColors()

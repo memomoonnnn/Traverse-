@@ -809,6 +809,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
         }
 
         mWasVideoStarted = true
+        if (mIsFragmentVisible) org.fossify.gallery.index.CleanupTasks.browsing(24)
         if (mIsPlayerPrepared) {
             mIsPlaying = true
         }
@@ -822,6 +823,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
             return
         }
 
+        if (mIsPlaying && mIsFragmentVisible) org.fossify.gallery.index.CleanupTasks.browsing(9)
         mIsPlaying = false
         if (!videoEnded()) {
             mExoPlayer?.playWhenReady = false

@@ -113,14 +113,9 @@ internal class StorageScan(
         } while (page.size == 400)
     }
 
-    // An ancestor can acquire .nomedia without changing a child folder or the index scope.
+    // CleanupReport checks live folder visibility separately, dropping only affected copies.
     fun validate() {
         checkActive()
-        val current = StorageVisibility(app)
-        for ((folder, visible) in allowed) {
-            checkActive()
-            check(!visible || current.folder(folder))
-        }
         check(app.indexScope(persistentOnly = true) == access)
         read { check(it.state()?.scope == scope) }
     }
@@ -139,10 +134,12 @@ internal class StorageScan(
         return stats
     }
 
-    fun large(filter: LargeFilter): List<CleanupItem> =
-        rows(filter.minimum).filter(filter::accepts).mapNotNull { row ->
+    fun large(filter: LargeFilter): List<CleanupItem> {
+        total = read { it.storageCount(filter.minimum) }
+        return rows(filter.minimum).filter(filter::accepts).mapNotNull { row ->
             inspect(row).also { if (it == null) skipped++ }
         }.toList()
+    }
 
     fun duplicates(): List<DuplicateGroup> {
         read { it.pruneDigests() }

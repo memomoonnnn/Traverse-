@@ -260,6 +260,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     override fun onResume() {
         super.onResume()
+        org.fossify.gallery.index.CleanupTasks.browsing(9)
         if (!hasPermission(getPermissionToRequest())) {
             finish()
             return

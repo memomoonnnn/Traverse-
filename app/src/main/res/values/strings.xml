@@ -358,4 +358,11 @@
     <string name="cleanup_usage">%1$d files · %2$s · %3$s</string>
     <string name="cleanup_scope">Local files matching your media filters. Excludes the recycle bin, locked folders, temporary visibility and USB storage.</string>
     <string name="cleanup_cancelled">Scan stopped.</string>
+
+    <string name="cleanup_manual_pause">Paused · Your position is saved while the app stays open.</string>
+    <string name="cleanup_auto_pause">Paused until you return to the app</string>
+    <string name="cleanup_stopping">Cancelling scan…</string>
+    <string name="cleanup_scan_busy">Another scan or index reset is in progress.</string>
+    <string name="cleanup_waiting">Checking results…</string>
+    <string name="cleanup_queued">The index will refresh after the scan.</string>
 </resources>

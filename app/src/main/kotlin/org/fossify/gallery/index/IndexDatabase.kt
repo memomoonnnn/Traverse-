@@ -103,6 +103,9 @@ abstract class IndexDao {
     @Query("SELECT COUNT(*) FROM files")
     abstract fun fileCount(): Int
 
+    @Query("SELECT COUNT(*) FROM files WHERE size >= :minimum")
+    abstract fun storageCount(minimum: Long): Int
+
     @Query("""SELECT fileKey, folder, full_path, size, type FROM files
         WHERE size = :size AND fileKey < :before AND size >= :minimum
         UNION ALL SELECT fileKey, folder, full_path, size, type FROM files

@@ -171,6 +171,12 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         binding.mediaRefreshLayout.setOnRefreshListener {
+            if (libraryIndex.cleanupLocked) {
+                if (!mShowAll) libraryIndex.changed(mPath)
+                binding.mediaRefreshLayout.isRefreshing = false
+                toast(R.string.cleanup_queued)
+                return@setOnRefreshListener
+            }
             if (!mShowAll) libraryIndex.changed(mPath)
             getMedia(manual = true)
         }
@@ -185,6 +191,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         binding.mediaGrid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 thumbnailStats?.scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
+                org.fossify.gallery.index.CleanupTasks.browsing(if (newState == RecyclerView.SCROLL_STATE_IDLE) 3 else 18)
             }
 
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -220,6 +227,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onResume() {
         super.onResume()
+        org.fossify.gallery.index.CleanupTasks.browsing(3)
         thumbnailStats = ThumbnailStats().apply {
             scrolling = binding.mediaGrid.scrollState != RecyclerView.SCROLL_STATE_IDLE
             start(window)

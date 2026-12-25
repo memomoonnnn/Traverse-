@@ -7,7 +7,10 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.signature.ObjectKey
@@ -21,7 +24,6 @@ import org.fossify.gallery.databinding.ActivityGalleryCleanupBinding
 import org.fossify.gallery.databinding.ItemCleanupBinding
 import org.fossify.gallery.databinding.DialogLargeFilesBinding
 import org.fossify.gallery.extensions.config
-import org.fossify.gallery.extensions.favoritesDB
 import org.fossify.gallery.extensions.loadImage
 import org.fossify.gallery.helpers.PATH
 import org.fossify.gallery.helpers.ROUNDED_CORNERS_SMALL
@@ -31,21 +33,10 @@ import java.io.File
 
 class GalleryCleanupActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityGalleryCleanupBinding::inflate)
-    private var task: Job? = null
     private var moving = false
     private var scope = ""
-    private enum class Mode { STATS, DUPLICATES, LARGE }
-
-    private class Report(
-        val stats: StorageStats? = null,
-        val groups: List<DuplicateGroup> = emptyList(),
-        val large: List<CleanupItem> = emptyList()
-    ) {
-        val files get() = large.asSequence() + groups.asSequence().flatMap { it.files }
-        val bytes = large.sumOf { it.stamp.size } + groups.sumOf { it.savings }
-    }
-
-    private var report = Report()
+    private var report = CleanupReport()
+    private var displayed = 0L
     private var filter = LargeFilter()
     private val selected = hashMapOf<String, Long>()
     private var selectedBytes = 0L
@@ -57,9 +48,19 @@ class GalleryCleanupActivity : SimpleActivity() {
         setupEdgeToEdge(padTopSystem = listOf(binding.appbar), padBottomSystem = listOf(binding.content))
         binding.results.layoutManager = LinearLayoutManager(this)
         binding.results.adapter = adapter
-        binding.stats.setOnClickListener { scan(Mode.STATS) }
+        binding.stats.setOnClickListener { scan(CleanupMode.STATS) }
         binding.duplicates.setOnClickListener {
-            if (task == null) scan(Mode.DUPLICATES) else task?.cancel()
+            when (CleanupTasks.state.value.phase) {
+                CleanupPhase.RUNNING -> CleanupTasks.pause(true)
+                CleanupPhase.PAUSED -> CleanupTasks.pause(false)
+                else -> scan(CleanupMode.DUPLICATES)
+            }
+        }
+        binding.cancelScan.setOnClickListener { CleanupTasks.cancel() }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                CleanupTasks.state.collectLatest { render(it) }
+            }
         }
         binding.large.setOnClickListener { chooseFilter() }
         binding.select.setOnClickListener {
@@ -79,40 +80,90 @@ class GalleryCleanupActivity : SimpleActivity() {
         super.onResume()
         setupTopAppBar(binding.appbar, NavigationIcon.Arrow)
         updateTextColors(binding.content)
-        if (adapter.itemCount == 0 || task != null) return
-        binding.trash.isEnabled = false
-        // A preview can change favorites, edit media or hide a directory.
-        val snapshot = report
-        lifecycleScope.launch {
-            val valid = withContext(Dispatchers.IO) {
-                runCatching {
-                    val visible = StorageVisibility(applicationContext)
-                    val checked = hashSetOf<String>()
-                    val favorites = favoritesDB.getAllFavoritePaths().toHashSet()
-                    canReadIndex() && scope == indexScope(persistentOnly = true) && snapshot.files.all {
-                        val file = File(it.path)
-                        it.favorite == (it.path in favorites) && stamp(file) == it.stamp &&
-                            (!checked.add(file.parent.orEmpty()) || visible.file(file))
-                    }
-                }.getOrDefault(false)
-            }
-            if (report === snapshot) {
-                if (!valid) clearResults(R.string.cleanup_changed)
-                binding.trash.isEnabled = true
-                binding.results.isVisible = true
-            }
-        }
+        CleanupTasks.browsing(0)
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (!moving) task?.cancel()
+    override fun onPause() {
+        CleanupTasks.browsing(3)
         binding.results.isVisible = false
-        if (report.stats != null) clearResults(R.string.cleanup_intro)
+        super.onPause()
+    }
+
+    private suspend fun render(state: CleanupState) {
+        if (moving) return
+        val phase = state.phase
+        busy(phase.active)
+        binding.cancelScan.isVisible = phase.active
+        binding.cancelScan.isEnabled = phase != CleanupPhase.STOPPING
+        binding.duplicates.isEnabled = phase != CleanupPhase.STOPPING && phase != CleanupPhase.BACKGROUND
+        if (phase.active) {
+            if (displayed != state.id) clearResults(R.string.cleanup_sync)
+            displayed = state.id
+            if (phase == CleanupPhase.PAUSED) binding.duplicates.setText(R.string.cleanup_resume)
+            val message = when (phase) {
+                CleanupPhase.STOPPING -> R.string.cleanup_stopping
+                CleanupPhase.PAUSED -> R.string.cleanup_manual_pause
+                CleanupPhase.BACKGROUND -> R.string.cleanup_auto_pause
+                else -> if (state.total == 0) R.string.cleanup_sync else R.string.cleanup_progress
+            }
+            binding.progress.isIndeterminate = state.total == 0
+            if (state.total > 0) {
+                binding.progress.max = state.total
+                binding.progress.progress = state.done
+            }
+            binding.status.text = getString(message, state.done, state.total)
+            return
+        }
+        val found = state.report
+        if (found == null) {
+            when (phase) {
+                CleanupPhase.CANCELLED -> clearResults(R.string.cleanup_cancelled)
+                CleanupPhase.FAILED -> clearResults(R.string.cleanup_failed)
+                else -> if (displayed != 0L) clearResults(R.string.cleanup_intro)
+            }
+            return
+        }
+        val same = displayed == state.id && adapter.itemCount > 0
+        if (displayed != state.id) clearResults(R.string.cleanup_waiting)
+        binding.trash.isEnabled = false
+        binding.results.isVisible = false
+        binding.status.setText(R.string.cleanup_waiting)
+        val checked = try {
+            withContext(Dispatchers.IO) {
+                val job = coroutineContext.job
+                found.checked(applicationContext, state.scope) { job.ensureActive() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            clearResults(R.string.cleanup_changed)
+            return
+        }
+        if (CleanupTasks.state.value !== state) return
+        scope = state.scope
+        filter = state.filter
+        displayed = state.id
+        report = checked
+        // A preview can change a favorite or remove the last unselected copy.
+        if (same && selected.isNotEmpty()) {
+            val valid = if (checked.groups.isEmpty()) largeRequests(checked.large, selected.keys)
+                else checked.groups.requests(selected.keys)
+            selected.clear()
+            valid.forEach { selected[it.item.path] = it.item.stamp.size }
+            selectedBytes = selected.values.sum()
+        }
+        val summary = summary(state.mode)
+        binding.status.text = if (checked.skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, checked.skipped)
+        if (checked.stats == null) adapter.submit() else binding.results.adapter = StorageUsageAdapter(checked.stats)
+        if (!same) binding.results.scrollToPosition(0)
+        binding.trash.isEnabled = true
+        binding.results.isVisible = true
+        updateSelection()
     }
 
     private fun clearResults(message: Int) {
-        report = Report()
+        report = CleanupReport()
+        displayed = 0L
         selected.clear()
         selectedBytes = 0
         binding.status.setText(message)
@@ -137,7 +188,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             if (now - last >= 150 || done == total) {
                 last = now
                 runOnUiThread {
-                    if (job.isActive && task === job) {
+                    if (job.isActive && moving) {
                         binding.progress.isIndeterminate = false
                         binding.progress.max = total
                         binding.progress.progress = done
@@ -175,16 +226,16 @@ class GalleryCleanupActivity : SimpleActivity() {
             }
             filter = LargeFilter(mib, kind)
             picker.dismiss()
-            scan(Mode.LARGE)
+            scan(CleanupMode.LARGE)
         }
     }
 
-    private fun summary(mode: Mode): String {
+    private fun summary(mode: CleanupMode): String {
         report.stats?.let {
             return getString(R.string.cleanup_total, it.total.count, it.total.bytes.formatSize()) +
                 "\n" + getString(R.string.cleanup_scope)
         }
-        if (mode == Mode.DUPLICATES) return if (report.groups.isEmpty()) getString(R.string.cleanup_empty)
+        if (mode == CleanupMode.DUPLICATES) return if (report.groups.isEmpty()) getString(R.string.cleanup_empty)
             else getString(R.string.cleanup_summary, report.groups.size, report.bytes.formatSize())
         val label = when (filter.kind) {
             MediaKind.ALL -> R.string.cleanup_all
@@ -194,56 +245,13 @@ class GalleryCleanupActivity : SimpleActivity() {
         return getString(R.string.cleanup_large_summary, getString(label), filter.mib, report.large.size, report.bytes.formatSize())
     }
 
-    private fun scan(mode: Mode) {
+    private fun scan(mode: CleanupMode) {
+        if (moving) return
         if (!canReadIndex()) {
             clearResults(R.string.cleanup_permission)
             return
         }
-        clearResults(R.string.cleanup_sync)
-        binding.results.isVisible = true
-        binding.trash.isEnabled = true
-        scope = indexScope(persistentOnly = true)
-        busy(true)
-        if (mode != Mode.DUPLICATES) binding.duplicates.setText(android.R.string.cancel)
-        task = lifecycleScope.launch {
-            val job = coroutineContext.job
-            var paused = false
-            try {
-                val (found, skipped) = withContext(Dispatchers.IO) {
-                    val index = applicationContext.libraryIndex
-                    check(index.beginCleanup())
-                    try {
-                        val scan = StorageScan(applicationContext, { !job.isActive }, reporter(job, R.string.cleanup_progress))
-                        scan.prepare()
-                        val result = when (mode) {
-                            Mode.STATS -> Report(stats = scan.statistics())
-                            Mode.DUPLICATES -> Report(groups = scan.duplicates())
-                            Mode.LARGE -> Report(large = scan.large(filter))
-                        }
-                        scan.validate()
-                        result to scan.skipped
-                    } finally {
-                        index.endCleanup()
-                    }
-                }
-                check(canReadIndex() && indexScope(persistentOnly = true) == scope)
-                report = found
-                val summary = summary(mode)
-                binding.status.text = if (skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, skipped)
-                if (found.stats == null) adapter.submit() else binding.results.adapter = StorageUsageAdapter(found.stats)
-                binding.results.scrollToPosition(0)
-                updateSelection()
-            } catch (_: CancellationException) {
-                paused = mode == Mode.DUPLICATES
-                clearResults(if (paused) R.string.cleanup_paused else R.string.cleanup_cancelled)
-            } catch (_: Exception) {
-                clearResults(R.string.cleanup_failed)
-            } finally {
-                task = null
-                busy(false)
-                if (paused) binding.duplicates.setText(R.string.cleanup_resume)
-            }
-        }
+        if (!CleanupTasks.start(this, mode, filter)) toast(R.string.cleanup_scan_busy)
     }
 
     private fun updateSelection() {
@@ -264,7 +272,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 handleDeletePasswordProtection {
-                    if (task == null && snapshot === report && selected.keys == paths && scope == indexScope(persistentOnly = true)) {
+                    if (!moving && !libraryIndex.cleanupLocked && snapshot === report && selected.keys == paths && scope == indexScope(persistentOnly = true)) {
                         move(if (snapshot.large.isEmpty()) snapshot.groups.requests(paths) else largeRequests(snapshot.large, paths))
                     }
                 }
@@ -273,10 +281,11 @@ class GalleryCleanupActivity : SimpleActivity() {
 
     private fun move(requests: List<TrashRequest>) {
         moving = true
+        CleanupTasks.clear()
         clearResults(R.string.cleanup_sync)
         binding.status.text = getString(R.string.cleanup_moving, 0, requests.size)
         busy(true)
-        task = lifecycleScope.launch {
+        lifecycleScope.launch {
             val job = coroutineContext.job
             try {
                 val moved = withContext(Dispatchers.IO) {
@@ -287,7 +296,6 @@ class GalleryCleanupActivity : SimpleActivity() {
                 binding.status.setText(R.string.cleanup_move_failed)
             } finally {
                 moving = false
-                task = null
                 busy(false)
             }
         }

@@ -322,4 +322,11 @@
     <string name="cleanup_usage">%1$d 项 · %2$s · %3$s</string>
     <string name="cleanup_scope">按当前媒体筛选统计本地文件，排除回收站、保护目录、临时显示的内容和 OTG 存储。</string>
     <string name="cleanup_cancelled">已停止扫描。</string>
+
+    <string name="cleanup_manual_pause">已暂停，应用进程运行期间会保留扫描位置。</string>
+    <string name="cleanup_auto_pause">已自动暂停，返回应用后继续</string>
+    <string name="cleanup_stopping">正在取消扫描…</string>
+    <string name="cleanup_scan_busy">已有扫描任务或索引正在初始化。</string>
+    <string name="cleanup_waiting">正在核对结果…</string>
+    <string name="cleanup_queued">扫描结束后将刷新索引。</string>
 </resources>
