@@ -31,6 +31,15 @@ def check_storage(db, count):
     assert offset == sum(key % 13 >= 3 for key in expected)
     db.execute("INSERT INTO file_digests VALUES('/other/b', 1, 2, 3, 'sample', NULL)")
     assert db.execute("SELECT COUNT(*) FROM file_digests").fetchone()[0] == 1
+    db.execute("INSERT INTO duplicate_runs VALUES(1, 123, 'visible', 0)")
+    db.execute("INSERT INTO duplicate_albums VALUES('/a', 2)")
+    db.execute("INSERT INTO duplicate_files VALUES('/a/b', 'digest', 1, 100, 2, 3, 4, 5)")
+    db.execute("INSERT INTO duplicate_reviews VALUES('key', 1)")
+    db.execute("SAVEPOINT replacement")
+    db.execute("DELETE FROM duplicate_files")
+    db.execute("ROLLBACK TO replacement")
+    assert db.execute("SELECT COUNT(*) FROM duplicate_files").fetchone()[0] == 1
+    db.execute("RELEASE replacement")
     print(count, "storage pages OK", flush=True)
 
 
@@ -86,7 +95,7 @@ def check(count):
                    (("/a", f"{i}.jpg", f"/a/{i}.jpg", "/a", i % 37, i % 29, i, i) for i in range(count)))
     db.execute("INSERT INTO files(folder, full_path, date_taken) VALUES('/other', '/other/b', 0)")
     # Upgrade a populated v1 database using the app's migration statements.
-    assert len(MIGRATION) == 6
+    assert len(MIGRATION) == 10
     with db:
         for statement in MIGRATION:
             db.execute(statement)

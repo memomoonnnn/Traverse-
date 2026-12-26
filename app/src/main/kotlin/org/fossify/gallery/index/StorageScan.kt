@@ -65,6 +65,7 @@ internal class StorageScan(
     private var revision = 0L
     private var done = 0
     private var total = 0
+    val albumTotals = hashMapOf<String, Int>()
     var skipped = 0
         private set
 
@@ -148,6 +149,6 @@ internal class StorageScan(
             { batch -> read { it.saveDigests(batch) } },
             ::inspect, ::stamp, ::checkActive, { skipped++ }
         )
-        return finder.find(rows(1))
+        return finder.find(rows(1).onEach { albumTotals[it.folder] = (albumTotals[it.folder] ?: 0) + 1 })
     }
 }

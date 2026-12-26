@@ -206,9 +206,11 @@ abstract class IndexDao {
     }
 }
 
-@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class, FileDigest::class], version = 3, exportSchema = false)
+@Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class, FileDigest::class,
+    DuplicateRun::class, DuplicateAlbum::class, DuplicateFile::class, DuplicateReview::class], version = 4, exportSchema = false)
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun index(): IndexDao
+    abstract fun duplicates(): DuplicateDao
 
     companion object {
         private val migration1To2 = object : Migration(1, 2) {
@@ -227,6 +229,15 @@ abstract class IndexDatabase : RoomDatabase() {
             }
         }
 
+        private val migration3To4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE duplicate_runs (id INTEGER NOT NULL PRIMARY KEY, completed INTEGER NOT NULL, scope TEXT NOT NULL, skipped INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE duplicate_albums (folder TEXT NOT NULL PRIMARY KEY, total INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE duplicate_files (path TEXT NOT NULL PRIMARY KEY, digest TEXT NOT NULL, type INTEGER NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, changed INTEGER NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE duplicate_reviews (identity TEXT NOT NULL PRIMARY KEY, ignored INTEGER NOT NULL)")
+            }
+        }
+
         @Volatile private var resetInProcess = false
         @Volatile private var instance: IndexDatabase? = null
 
@@ -237,7 +248,7 @@ abstract class IndexDatabase : RoomDatabase() {
             instance ?: run {
                 if (!resetInProcess) files(context).recover()
                 Room.databaseBuilder(context.applicationContext, IndexDatabase::class.java, IndexFiles.NAME)
-                    .addMigrations(migration1To2, migration2To3)
+                    .addMigrations(migration1To2, migration2To3, migration3To4)
                     .build().also { instance = it }
             }
         }
