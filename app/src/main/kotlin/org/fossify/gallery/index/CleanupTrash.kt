@@ -52,7 +52,7 @@ internal fun copyToBin(
 }
 
 internal fun Context.trash(
-    requests: List<TrashRequest>, checkActive: () -> Unit, progress: (Int, Int) -> Unit
+    requests: List<TrashRequest>, checkActive: () -> Unit, run: DuplicateRun? = null, progress: (Int, Int) -> Unit
 ): Int {
     val moved = arrayListOf<String>()
     val scope = indexScope()
@@ -81,7 +81,14 @@ internal fun Context.trash(
             progress(index + 1, requests.size)
         }
     } finally {
-        if (moved.isNotEmpty()) rescanPaths(moved)
+        if (moved.isNotEmpty()) {
+            rescanPaths(moved)
+            // Only successfully removed sources leave the saved review. External changes are
+            // filtered on read without making an offline volume a permanent deletion.
+            if (run != null && canReadIndex()) libraryIndex.storageRead {
+                IndexDatabase.get(this).duplicates().moved(run, moved)
+            }
+        }
     }
     return moved.size
 }

@@ -148,7 +148,7 @@ internal object CleanupTasks : DefaultLifecycleObserver {
         val checked = report.checked(app, request.scope) { if (current.cancelled()) throw CancellationException() }
         if (request.mode == CleanupMode.DUPLICATES) {
             if (current.cancelled()) throw CancellationException()
-            app.saveDuplicates(request.scope, checked, scan.albumTotals) { current.phase == CleanupPhase.STOPPING }
+            return app.saveDuplicates(request.scope, checked, scan.albumTotals) { current.phase == CleanupPhase.STOPPING }
         }
         return checked
     }

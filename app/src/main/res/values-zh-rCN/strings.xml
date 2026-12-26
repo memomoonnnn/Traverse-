@@ -381,4 +381,17 @@
     <string name="dup_unselect">清空并返回</string>
     <string name="dup_destination">将清理以下相册中的所选副本</string>
     <string name="dup_guide">点击整行选择，点击右侧眼睛预览。</string>
+
+    <string name="dup_every">全部状态</string>
+    <string name="dup_pending">未审阅</string>
+    <string name="dup_pending_count">待审阅 %1$d 组</string>
+    <string name="dup_seen">已审阅</string>
+    <string name="dup_review">审阅状态</string>
+    <string name="dup_mark_pending">标为未审阅</string>
+    <string name="dup_mark_seen">标为已审阅</string>
+    <string name="dup_ignore">忽略此组</string>
+    <string name="dup_restore">恢复此组</string>
+    <string name="dup_review_scope">应用于所有相册中的这组相同内容</string>
+    <string name="dup_empty_filter">没有符合条件的重复组</string>
+    <string name="dup_day">按日批选</string>
 </resources>

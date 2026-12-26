@@ -25,6 +25,8 @@
                     android:layout_height="wrap_content" android:textAllCaps="false" />
                 <Button android:id="@+id/keep" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content"
                     android:layout_height="wrap_content" android:textAllCaps="false" />
+                <Button android:id="@+id/filter" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:textAllCaps="false" />
                 <Button android:id="@+id/clear" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content"
                     android:layout_height="wrap_content" android:textAllCaps="false" android:text="@string/cleanup_clear" />
             </LinearLayout>

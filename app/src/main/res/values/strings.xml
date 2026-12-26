@@ -417,4 +417,17 @@
     <string name="dup_unselect">Clear and go back</string>
     <string name="dup_destination">Selected albums for cleanup</string>
     <string name="dup_guide">Tap a row to select. Tap the eye to preview.</string>
+
+    <string name="dup_every">All statuses</string>
+    <string name="dup_pending">Pending</string>
+    <string name="dup_pending_count">Pending %1$d</string>
+    <string name="dup_seen">Reviewed</string>
+    <string name="dup_review">Review status</string>
+    <string name="dup_mark_pending">Mark as pending</string>
+    <string name="dup_mark_seen">Mark as reviewed</string>
+    <string name="dup_ignore">Ignore this group</string>
+    <string name="dup_restore">Restore group</string>
+    <string name="dup_review_scope">Apply to this content in all albums</string>
+    <string name="dup_empty_filter">No matching groups</string>
+    <string name="dup_day">Select by date</string>
 </resources>

@@ -20,7 +20,7 @@ import java.util.Date
 
 internal sealed interface ReviewRow {
     class Card(val label: String, val paths: String, val detail: String, val cover: CleanupItem?, val open: (() -> Unit)?) : ReviewRow
-    class Heading(val title: String, val label: String? = null, val click: (() -> Unit)? = null) : ReviewRow
+    class Heading(val title: String, var label: String? = null, val click: (() -> Unit)? = null) : ReviewRow
     class Copies(val group: DuplicateGroup, val items: List<CleanupItem?>, val thumbnail: Boolean = true) : ReviewRow
 }
 
@@ -29,11 +29,17 @@ internal class DuplicateAdapter(
     val preview: (CleanupItem) -> Unit,
     val changed: () -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    var readOnly = false
     var rows = emptyList<ReviewRow>()
         set(value) {
             field = value
             notifyDataSetChanged()
         }
+    fun replaceHeading(position: Int, header: ReviewRow.Heading) {
+        (rows[position] as ReviewRow.Heading).label = header.label
+        notifyItemChanged(position)
+    }
+
     private val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
     private class Card(val view: ItemDuplicateCardBinding) : RecyclerView.ViewHolder(view.root)
     private class Heading(val view: ItemDuplicateHeadingBinding) : RecyclerView.ViewHolder(view.root)
@@ -124,9 +130,10 @@ internal class DuplicateAdapter(
             val chosen = item.path in selection.paths
             root.setBackgroundColor(if (chosen) ColorUtils.setAlphaComponent(accent, 44) else Color.TRANSPARENT)
             check.isChecked = chosen
+            check.isVisible = !readOnly
             check.isEnabled = !item.favorite
             pick.isSelected = chosen
-            pick.isEnabled = !item.favorite
+            pick.isEnabled = !readOnly && !item.favorite
             state.setTextColor(if (chosen || item.favorite) accent else text)
             state.alpha = if (chosen || item.favorite) 1f else .65f
             state.setText(when {

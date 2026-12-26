@@ -317,7 +317,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             val job = coroutineContext.job
             try {
                 val moved = withContext(Dispatchers.IO) {
-                    applicationContext.trash(requests, { job.ensureActive() }, reporter(job, R.string.cleanup_moving))
+                    applicationContext.trash(requests, { job.ensureActive() }, progress = reporter(job, R.string.cleanup_moving))
                 }
                 binding.status.text = getString(R.string.cleanup_moved, moved, requests.size - moved)
             } catch (_: Exception) {

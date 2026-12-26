@@ -36,7 +36,7 @@ internal fun DuplicateGroup.identity(): String {
     return hash.digest().toHexString()
 }
 
-internal class DuplicateSnapshot(
+internal data class DuplicateSnapshot(
     val run: DuplicateRun,
     val report: CleanupReport,
     val totals: Map<String, Int>,
@@ -78,6 +78,25 @@ abstract class DuplicateDao {
     @Query("DELETE FROM duplicate_albums")
     abstract fun clearAlbums()
 
+    @Query("DELETE FROM duplicate_files WHERE path IN (:paths)")
+    abstract fun removeFiles(paths: List<String>)
+
+    @Query("UPDATE duplicate_albums SET total = MAX(0, total - :amount) WHERE folder = :folder")
+    abstract fun subtract(folder: String, amount: Int)
+
+    @Transaction
+    open fun moved(run: DuplicateRun, paths: List<String>) {
+        if (run != runInfo()) return
+        paths.chunked(400).forEach { removeFiles(it) }
+        paths.groupingBy { it.substringBeforeLast('/') }.eachCount().forEach { (folder, count) -> subtract(folder, count) }
+    }
+
+    @Transaction
+    open fun mark(run: DuplicateRun, key: String, ignored: Boolean?) {
+        check(run == runInfo())
+        if (ignored == null) undo(key) else review(DuplicateReview(key, ignored))
+    }
+
     // Never pause inside this transaction. Cancellation rolls back the whole replacement.
     @Transaction
     open fun replace(
@@ -99,17 +118,24 @@ abstract class DuplicateDao {
 
 internal fun Context.saveDuplicates(
     scope: String, report: CleanupReport, totals: Map<String, Int>, cancelled: () -> Boolean
-) {
+): CleanupReport {
     val rows = report.groups.flatMap { it.records() }
-    val keys = report.groups.mapTo(hashSetOf()) { it.identity() }
+    val identities = report.groups.associateBy { it.identity() }
     val counts = totals.map { DuplicateAlbum(it.key, it.value) }
     check(indexScope(true) == scope)
-    libraryIndex.storageRead {
-        IndexDatabase.get(this).duplicates().replace(
+    val ignored = libraryIndex.storageRead {
+        val dao = IndexDatabase.get(this).duplicates()
+        val hidden = dao.reviews().filter { it.ignored }.mapTo(hashSetOf()) { it.identity }
+        dao.replace(
             DuplicateRun(completed = System.currentTimeMillis(), scope = scope, skipped = report.skipped),
-            rows, counts, keys, cancelled
+            rows, counts, identities.keys, cancelled
         )
+        hidden
     }
+    // Preserve ignored groups in the archive but omit them from the completion notification.
+    return if (ignored.isEmpty()) report else CleanupReport(
+        groups = identities.filterKeys { it !in ignored }.values.toList(), skipped = report.skipped
+    )
 }
 
 internal fun Context.readDuplicates(checkpoint: () -> Unit): DuplicateSnapshot? {
@@ -117,9 +143,9 @@ internal fun Context.readDuplicates(checkpoint: () -> Unit): DuplicateSnapshot? 
         val dao = IndexDatabase.get(this).duplicates()
         val run = dao.runInfo() ?: return@storageRead null
         check(run.scope == indexScope(true))
-        val groups = dao.files().groupBy { it.digest }.map { (digest, rows) ->
+        val groups = dao.files().groupBy { it.digest }.mapNotNull { (digest, rows) ->
             checkpoint()
-            DuplicateGroup(rows.map { it.item() }, digest)
+            if (rows.size < 2) null else DuplicateGroup(rows.map { it.item() }, digest)
         }
         val totals = dao.albums().associate { it.folder to it.total }
         val reviews = dao.reviews().associate { it.identity to it.ignored }

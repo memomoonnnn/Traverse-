@@ -1,6 +1,7 @@
 package org.fossify.gallery.index
 
 internal enum class DuplicateSection { INTERNAL, PAIR, MULTIPLE, ALL, IGNORED }
+internal enum class ReviewFilter { ALL, PENDING, REVIEWED }
 internal enum class AlbumOrder { COUNT, NAME, SPACE, PERCENT }
 internal enum class CopyOrder { MODIFIED, SIZE, NAME }
 
@@ -32,6 +33,12 @@ internal class DuplicateCatalog(snapshot: DuplicateSnapshot) {
     val reviews = snapshot.reviews.toMutableMap()
     fun key(group: DuplicateGroup) = identities.getValue(group.digest)
     fun status(group: DuplicateGroup) = reviews[key(group)]
+
+    fun filter(groups: List<DuplicateGroup>, filter: ReviewFilter) = when (filter) {
+        ReviewFilter.ALL -> groups
+        ReviewFilter.PENDING -> groups.filter { status(it) == null }
+        ReviewFilter.REVIEWED -> groups.filter { status(it) == false }
+    }
 
     val ignored = snapshot.report.groups.filter { status(it) == true }
     val all = snapshot.report.groups.filterNot { status(it) == true }
@@ -130,8 +137,13 @@ internal class DuplicateSelection {
         if (chosen.put(item.path, item) == null) bytes += item.stamp.size
     }
 
+    fun clearGroups(groups: List<DuplicateGroup>) {
+        for (group in groups) for (item in group.files) set(group, item, false)
+    }
+
     fun keepAlbums(groups: List<DuplicateGroup>, keep: Set<String>) {
-        clear()
+        if (keep.isEmpty()) return clear()
+        clearGroups(groups)
         for (group in groups) {
             if (group.files.none { it.album in keep }) continue
             group.files.filterNot { it.favorite || it.album in keep }.forEach { add(it) }

@@ -76,4 +76,22 @@ class DuplicateCatalogTest {
         val matches = catalog(groups).albums(DuplicateSection.PAIR)
         assertEquals(5000, matches.single().groups.size)
     }
+
+    @Test fun markingAndFilteringAreSharedByAllViewsOfTheSameCopies() {
+        val result = catalog(listOf(pair, triple), mapOf(pair.identity() to false))
+        val internal = result.albums(DuplicateSection.INTERNAL).single().groups
+        assertEquals(1, result.filter(internal, ReviewFilter.REVIEWED).size)
+        assertEquals(listOf(triple), result.filter(result.all, ReviewFilter.PENDING))
+        assertTrue(result.filter(internal, ReviewFilter.PENDING).isEmpty())
+    }
+
+    @Test fun dateBatchDoesNotResetDecisionsOnOtherDates() {
+        val choice = DuplicateSelection()
+        choice.keepAlbums(listOf(pair), setOf("/A"))
+        choice.keepAlbums(listOf(triple), setOf("/A", "/C"))
+        assertEquals(setOf(b.path, "/B/c"), choice.paths)
+        choice.keepByTime(listOf(pair), newest = false)
+        assertEquals(setOf("/A/a", "/A/other", "/B/c"), choice.paths)
+        assertEquals(30L, choice.bytes)
+    }
 }

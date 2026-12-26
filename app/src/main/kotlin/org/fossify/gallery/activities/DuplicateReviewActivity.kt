@@ -36,6 +36,9 @@ class DuplicateReviewActivity : SimpleActivity() {
     private var groups = emptyList<DuplicateGroup>()
     private var listPosition = 0
     private var listOffset = 0
+    private var filter = ReviewFilter.ALL
+    private val filters = listOf(R.string.dup_every, R.string.dup_pending, R.string.dup_seen)
+    private var marking = false
     private var moving = false
     private var loading: Job? = null
     private lateinit var snapshot: DuplicateSnapshot
@@ -56,7 +59,16 @@ class DuplicateReviewActivity : SimpleActivity() {
         binding.list.layoutManager = layout
         binding.list.adapter = adapter
         binding.sort.setOnClickListener { sort() }
-        binding.keep.setOnClickListener { keep() }
+        binding.keep.setOnClickListener { keep(groups) }
+        binding.filter.setOnClickListener {
+            AlertDialog.Builder(this).setTitle(R.string.dup_review)
+                .setSingleChoiceItems(filters.map { getString(it) }.toTypedArray(), filter.ordinal) { dialog, i ->
+                    dialog.dismiss()
+                    filter = ReviewFilter.entries[i]
+                    render()
+                    binding.list.scrollToPosition(0)
+                }.show()
+        }
         binding.clear.setOnClickListener { selection.clear(); refreshSelection() }
         binding.trash.setOnClickListener { confirm() }
         onBackPressedDispatcher.addCallback(this) { back() }
@@ -154,7 +166,10 @@ class DuplicateReviewActivity : SimpleActivity() {
         toolbar.title = type?.let { title(it) } ?: getString(R.string.dup_results)
         commands.isVisible = type != null
         sort.text = getString(labels[order]) + if (descending) " ↓" else " ↑"
-        keep.isVisible = detail && type != DuplicateSection.IGNORED
+        adapter.readOnly = type == DuplicateSection.IGNORED
+        keep.isVisible = detail && !adapter.readOnly
+        binding.filter.isVisible = keep.isVisible
+        binding.filter.setText(filters[this@DuplicateReviewActivity.filter.ordinal])
         keep.setText(if (folders.size > 1) R.string.dup_keep else R.string.dup_batch)
         groups = emptyList()
         val rows = when {
@@ -162,6 +177,7 @@ class DuplicateReviewActivity : SimpleActivity() {
             !detail -> matches(requireNotNull(type))
             else -> copies(requireNotNull(type))
         }
+        keep.isEnabled = groups.isNotEmpty()
         selection.restore(groups, selection.paths.toSet())
         adapter.rows = rows
         list.isVisible = true
@@ -189,12 +205,15 @@ class DuplicateReviewActivity : SimpleActivity() {
                     else -> getString(R.string.dup_groups, items.size, bytes)
                 }
                 val open: (() -> Unit)? = if (items.isEmpty()) null else ({
+                    filter = ReviewFilter.ALL
                     section = type
                     reference = 0
                     render()
                     binding.list.scrollToPosition(0)
                 })
-                add(ReviewRow.Card(title(type), "", info, null, open))
+                val pending = if (type == DuplicateSection.IGNORED || items.isEmpty()) "" else
+                    getString(R.string.dup_pending_count, items.count { catalog.status(it) == null })
+                add(ReviewRow.Card(title(type), pending, info, null, open))
             }
             add(ReviewRow.Heading(getString(R.string.dup_overview)))
         }
@@ -209,9 +228,11 @@ class DuplicateReviewActivity : SimpleActivity() {
         binding.summary.text = if (matches.isEmpty()) getString(R.string.cleanup_empty) else getString(R.string.dup_overview)
         return matches.map { match ->
             val info = getString(R.string.dup_groups, match.groups.size, match.bytes.formatSize())
-            ReviewRow.Card(match.title, paths(match), info, match.groups.first().files.first()) {
+            val progress = getString(R.string.dup_pending_count, match.groups.count { catalog.status(it) == null })
+            ReviewRow.Card(match.title, paths(match), "$info · $progress", match.groups.first().files.first()) {
                 listPosition = layout.findFirstVisibleItemPosition().coerceAtLeast(0)
                 listOffset = layout.findViewByPosition(listPosition)?.top ?: 0
+                filter = ReviewFilter.ALL
                 folders = match.albums
                 reference = duplicatePrefs.getInt("reference", 0).coerceIn(0, folders.lastIndex)
                 render()
@@ -222,20 +243,28 @@ class DuplicateReviewActivity : SimpleActivity() {
 
     private fun copies(type: DuplicateSection): List<ReviewRow> {
         val side = folders.getOrNull(reference)
-        groups = catalog.groups(type, folders).ordered(CopyOrder.entries[order], descending, side)
+        val matching = catalog.groups(type, folders)
+        val visible = if (type == DuplicateSection.IGNORED) matching else catalog.filter(matching, filter)
+        groups = visible.ordered(CopyOrder.entries[order], descending, side)
         val wide = resources.configuration.screenWidthDp >= 640 && folders.size == 2
-        binding.summary.text = if (groups.isEmpty()) getString(R.string.cleanup_empty) else
+        binding.summary.text = if (groups.isEmpty()) getString(R.string.dup_empty_filter) else
             getString(R.string.dup_groups, groups.size, groups.sumOf { it.savings }.formatSize()) +
                 "\n" + if (folders.size > 1) folders.albumNames() else getString(R.string.dup_guide)
         return buildList {
+            val days = if (order == CopyOrder.MODIFIED.ordinal)
+                groups.groupBy { date.format(Date(it.reference(side).stamp.modified)) } else emptyMap()
             var lastDate = ""
             groups.forEachIndexed { index, group ->
                 if (order == CopyOrder.MODIFIED.ordinal) {
                     val day = date.format(Date(group.reference(side).stamp.modified))
-                    if (day != lastDate) add(ReviewRow.Heading(day))
+                    if (day != lastDate) {
+                        val batch = days.getValue(day)
+                        if (type == DuplicateSection.IGNORED) add(ReviewRow.Heading(day))
+                        else add(ReviewRow.Heading(day, getString(R.string.dup_day)) { keep(batch) })
+                    }
                     lastDate = day
                 }
-                add(ReviewRow.Heading(getString(R.string.cleanup_group, index + 1, group.files.size, group.files.first().stamp.size.formatSize())))
+                add(groupHeading(group, index, size))
                 if (wide) {
                     val left = group.files.filter { it.album == folders[0] }
                     val right = group.files.filter { it.album == folders[1] }
@@ -270,17 +299,82 @@ class DuplicateReviewActivity : SimpleActivity() {
             }.show()
     }
 
-    private fun keep() {
+    private fun groupHeading(group: DuplicateGroup, index: Int, position: Int): ReviewRow.Heading {
+        val state = when (catalog.status(group)) {
+            null -> R.string.dup_pending
+            true -> R.string.dup_restore
+            false -> R.string.dup_seen
+        }
+        val label = getString(R.string.cleanup_group, index + 1, group.files.size, group.files.first().stamp.size.formatSize())
+        return ReviewRow.Heading(label, getString(state) + " ▾") { mark(group, index, position) }
+    }
+
+    private fun mark(group: DuplicateGroup, index: Int, row: Int) {
+        if (marking) return
+        val key = catalog.key(group)
+        val options = when (catalog.status(group)) {
+            true -> listOf(R.string.dup_restore to null)
+            false -> listOf(R.string.dup_mark_pending to null, R.string.dup_ignore to true)
+            null -> listOf(R.string.dup_mark_seen to false, R.string.dup_ignore to true)
+        }
+        AlertDialog.Builder(this).setTitle(R.string.dup_review_scope)
+            .setItems(options.map { getString(it.first) }.toTypedArray()) { _, i ->
+                val decision = options[i].second
+                val old = snapshot
+                val oldRows = adapter.rows
+                val regroup = catalog.status(group) == true || decision == true
+                marking = true
+                val position = layout.findFirstVisibleItemPosition().coerceAtLeast(0)
+                val offset = layout.findViewByPosition(position)?.top ?: 0
+                lifecycleScope.launch {
+                    val updated = try {
+                        withContext(Dispatchers.IO) {
+                            val app = applicationContext
+                            val flags = app.libraryIndex.storageRead {
+                                val dao = IndexDatabase.get(app).duplicates()
+                                dao.mark(old.run, key, decision)
+                                if (regroup) dao.reviews().associate { it.identity to it.ignored } else null
+                            }
+                            flags?.let {
+                                val next = old.copy(reviews = it)
+                                next to DuplicateCatalog(next)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        return@launch toast(R.string.cleanup_changed)
+                    } finally {
+                        marking = false
+                    }
+                    if (snapshot !== old || !binding.list.isVisible) return@launch
+                    if (updated == null) {
+                        if (decision == null) catalog.reviews.remove(key) else catalog.reviews[key] = decision
+                        if (filter == ReviewFilter.ALL && oldRows === adapter.rows) {
+                            adapter.replaceHeading(row, groupHeading(group, index, row))
+                            return@launch
+                        }
+                    } else {
+                        snapshot = updated.first
+                        catalog = updated.second
+                    }
+                    render()
+                    layout.scrollToPositionWithOffset(position.coerceAtMost((adapter.itemCount - 1).coerceAtLeast(0)), offset)
+                }
+            }.show()
+    }
+
+    private fun keep(batch: List<DuplicateGroup>) {
         if (folders.size <= 1) {
             AlertDialog.Builder(this).setTitle(R.string.dup_batch)
                 .setItems(arrayOf(getString(R.string.dup_oldest), getString(R.string.dup_newest))) { _, i ->
-                    selection.keepByTime(groups, newest = i == 1)
+                    selection.keepByTime(batch, newest = i == 1)
                     refreshSelection()
                 }.show()
         } else if (folders.size == 2) {
             AlertDialog.Builder(this).setTitle(R.string.dup_keep)
                 .setItems(folders.map { getString(R.string.dup_keep_side, it) }.toTypedArray()) { _, i ->
-                    selection.keepAlbums(groups, setOf(folders[i]))
+                    selection.keepAlbums(batch, setOf(folders[i]))
                     refreshSelection()
                 }.show()
         } else {
@@ -292,7 +386,7 @@ class DuplicateReviewActivity : SimpleActivity() {
                 .setPositiveButton(android.R.string.ok, null).show()
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 if (keep.isEmpty()) return@setOnClickListener toast(R.string.dup_keep_one)
-                selection.keepAlbums(groups, keep)
+                selection.keepAlbums(batch, keep)
                 refreshSelection()
                 dialog.dismiss()
             }
@@ -306,6 +400,7 @@ class DuplicateReviewActivity : SimpleActivity() {
 
     private fun updateSelection() {
         binding.clear.isVisible = selection.paths.isNotEmpty()
+        binding.filter.isEnabled = selection.paths.isEmpty()
         binding.trash.isVisible = selection.paths.isNotEmpty()
         binding.trash.text = getString(R.string.cleanup_trash, selection.paths.size, selection.bytes.formatSize())
     }
@@ -353,7 +448,7 @@ class DuplicateReviewActivity : SimpleActivity() {
             try {
                 val moved = withContext(Dispatchers.IO) {
                     var last = 0L
-                    applicationContext.trash(requests, { job.ensureActive() }) { done, total ->
+                    applicationContext.trash(requests, { job.ensureActive() }, snapshot.run) { done, total ->
                         val now = SystemClock.elapsedRealtime()
                         if (now - last > 150 || done == total) {
                             last = now
