@@ -374,4 +374,10 @@
     <string name="cleanup_notice_files">%1$d files · %2$s</string>
     <string name="cleanup_notice_paused">Paused</string>
     <string name="cleanup_notice_open">Return to app</string>
+
+    <string name="dup_protect">Protect albums</string>
+    <string name="dup_search">Search by album or path</string>
+    <string name="dup_protect_hint">Checked albums are excluded from duplicate scans and results. Subfolders are independent.</string>
+    <string name="dup_protect_saved">Protection updated. Scan again to include newly unprotected albums.</string>
+    <string name="dup_no_albums">No indexed albums yet. Refresh the gallery first.</string>
 </resources>

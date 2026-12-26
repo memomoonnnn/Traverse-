@@ -66,7 +66,7 @@ internal fun Context.trash(
                 val success = copyToBin(request, bin, ::stamp, checkActive, allowed = {
                     val visible = StorageVisibility(this)
                     canReadIndex() && directFiles() && config.useRecycleBin && indexScope() == scope &&
-                        visible.file(source) && (request.keeper == null || visible.file(File(request.keeper.path))) &&
+                        !request.protectedBy(protectedAlbums) && visible.file(source) && (request.keeper == null || visible.file(File(request.keeper.path))) &&
                         !favoritesDB.isFavorite(path) && source.canWrite()
                 }, reserve = {
                     mediaDB.reserveBinEntry(path, RECYCLE_BIN + path, System.currentTimeMillis()) == 1

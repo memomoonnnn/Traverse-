@@ -69,6 +69,12 @@ class GalleryCleanupActivity : SimpleActivity() {
                 CleanupTasks.state.collectLatest { render(it) }
             }
         }
+        binding.protect.setOnClickListener {
+            chooseProtectedAlbums {
+                if (CleanupTasks.state.value.mode == CleanupMode.DUPLICATES) CleanupTasks.clear()
+                toast(R.string.dup_protect_saved)
+            }
+        }
         binding.large.setOnClickListener { chooseFilter() }
         binding.select.setOnClickListener {
             if (selected.isEmpty()) {
@@ -184,6 +190,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.progress.isIndeterminate = true
         binding.stats.isEnabled = !value
         binding.large.isEnabled = !value
+        binding.protect.isEnabled = !value
         binding.duplicates.isEnabled = !moving
         binding.duplicates.setText(if (value && !moving) R.string.cleanup_pause else R.string.cleanup_duplicates)
     }

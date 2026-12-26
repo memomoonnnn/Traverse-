@@ -103,6 +103,9 @@ abstract class IndexDao {
     @Query("SELECT COUNT(*) FROM files")
     abstract fun fileCount(): Int
 
+    @Query("SELECT folder, COUNT(*) AS total FROM files WHERE size > 0 GROUP BY folder")
+    abstract fun storageAlbums(): List<DuplicateAlbum>
+
     @Query("SELECT COUNT(*) FROM files WHERE size >= :minimum")
     abstract fun storageCount(minimum: Long): Int
 

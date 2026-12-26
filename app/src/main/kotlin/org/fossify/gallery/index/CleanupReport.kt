@@ -1,6 +1,7 @@
 package org.fossify.gallery.index
 
 import android.content.Context
+import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.favoritesDB
 import java.io.File
 
@@ -42,10 +43,14 @@ internal class CleanupReport(
                 check(visible.folder(it.key))
             }
             this
-        } else refreshed(app.favoritesDB.getAllFavoritePaths().toHashSet()) {
-            checkpoint()
-            val file = File(it.path)
-            folders.getOrPut(file.parent.orEmpty()) { visible.file(file) } && stamp(file) == it.stamp
+        } else {
+            val eligible = if (groups.isEmpty()) this else CleanupReport(groups = groups.excluding(app.protectedAlbums), skipped = skipped)
+            eligible.refreshed(app.favoritesDB.getAllFavoritePaths().toHashSet()) {
+                checkpoint()
+                val file = File(it.path)
+                folders.getOrPut(file.parent.orEmpty()) { visible.folder(file.parent.orEmpty()) } &&
+                    (app.config.showHiddenMedia || !file.name.startsWith('.')) && stamp(file) == it.stamp
+            }
         }
         check(app.canReadIndex() && app.indexScope(true) == scope)
         return result

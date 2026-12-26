@@ -91,7 +91,7 @@ internal class StorageScan(
         query(it)
     }
 
-    private fun rows(minimum: Long): Sequence<StorageRow> = sequence {
+    private fun rows(minimum: Long, excluded: Set<String> = emptySet()): Sequence<StorageRow> = sequence {
         val hidden = app.config.showHiddenMedia
         var size = Long.MAX_VALUE
         var key = Long.MAX_VALUE
@@ -101,6 +101,7 @@ internal class StorageScan(
             val page = read { it.storagePage(size, key, minimum, 400) }
             for (row in page) {
                 checkActive()
+                if (row.folder in excluded) continue
                 progress(++done, total)
                 if (allowed.getOrPut(row.folder) {
                         read { it.album(row.folder)?.scope == scope } && visibility.folder(row.folder)
@@ -143,12 +144,14 @@ internal class StorageScan(
     }
 
     fun duplicates(): List<DuplicateGroup> {
+        val protected = app.protectedAlbums
+        total = read { it.storageAlbums() }.filterNot { it.folder in protected }.sumOf { it.total }
         read { it.pruneDigests() }
         val finder = DuplicateFinder(
             { paths -> read { it.digests(paths) } },
             { batch -> read { it.saveDigests(batch) } },
             ::inspect, ::stamp, ::checkActive, { skipped++ }
         )
-        return finder.find(rows(1).onEach { albumTotals[it.folder] = (albumTotals[it.folder] ?: 0) + 1 })
+        return finder.find(rows(1, protected).onEach { albumTotals[it.folder] = (albumTotals[it.folder] ?: 0) + 1 })
     }
 }
