@@ -16,7 +16,15 @@ internal class AlbumMatch(
         count.toDouble() / maxOf(count, totals[folder] ?: 0)
     }
     val highest = fractions.values.maxOrNull() ?: 0.0
-    val title = albums.joinToString(" · ") { it.substringAfterLast('/') }
+    val title = albums.albumNames()
+}
+
+internal fun List<String>.albumNames(): String {
+    val counts = groupingBy { it.substringAfterLast('/') }.eachCount()
+    return joinToString(" · ") {
+        val name = it.substringAfterLast('/')
+        if (counts[name] == 1) name else it.substringBeforeLast('/').substringAfterLast('/') + "/" + name
+    }
 }
 
 internal class DuplicateCatalog(snapshot: DuplicateSnapshot) {

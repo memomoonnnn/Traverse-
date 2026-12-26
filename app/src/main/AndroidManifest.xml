@@ -132,6 +132,13 @@
         </activity>
 
         <activity
+            android:name=".activities.DuplicateReviewActivity"
+            android:configChanges="orientation|screenSize"
+            android:exported="false"
+            android:label="@string/dup_results"
+            android:parentActivityName=".activities.GalleryCleanupActivity" />
+
+        <activity
             android:name=".activities.GalleryCleanupActivity"
             android:configChanges="orientation|screenSize"
             android:exported="false"

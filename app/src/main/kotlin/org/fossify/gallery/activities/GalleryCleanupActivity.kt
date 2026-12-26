@@ -69,6 +69,7 @@ class GalleryCleanupActivity : SimpleActivity() {
                 CleanupTasks.state.collectLatest { render(it) }
             }
         }
+        binding.review.setOnClickListener { openReview() }
         binding.protect.setOnClickListener {
             chooseProtectedAlbums {
                 if (CleanupTasks.state.value.mode == CleanupMode.DUPLICATES) CleanupTasks.clear()
@@ -77,16 +78,17 @@ class GalleryCleanupActivity : SimpleActivity() {
         }
         binding.large.setOnClickListener { chooseFilter() }
         binding.select.setOnClickListener {
-            if (selected.isEmpty()) {
-                report.groups.forEach { group ->
-                    group.files.drop(1).filterNot { it.favorite }.forEach { selected[it.path] = it.stamp.size }
-                }
-            } else selected.clear()
-            selectedBytes = selected.values.sum()
+            selected.clear()
+            selectedBytes = 0
             adapter.notifyDataSetChanged()
             updateSelection()
         }
         binding.trash.setOnClickListener { confirm() }
+    }
+
+    private fun openReview() {
+        if (!canReadIndex()) return toast(R.string.cleanup_permission)
+        startActivity(Intent(this, DuplicateReviewActivity::class.java))
     }
 
     override fun onResume() {
@@ -136,6 +138,13 @@ class GalleryCleanupActivity : SimpleActivity() {
             }
             return
         }
+        if (state.mode == CleanupMode.DUPLICATES) {
+            // The complete report is now in Room. Consume the automatic jump once.
+            clearResults(R.string.cleanup_intro)
+            openReview()
+            CleanupTasks.clear()
+            return
+        }
         val same = displayed == state.id && adapter.itemCount > 0
         if (displayed != state.id) clearResults(R.string.cleanup_waiting)
         binding.trash.isEnabled = false
@@ -159,13 +168,12 @@ class GalleryCleanupActivity : SimpleActivity() {
         report = checked
         // A preview can change a favorite or remove the last unselected copy.
         if (same && selected.isNotEmpty()) {
-            val valid = if (checked.groups.isEmpty()) largeRequests(checked.large, selected.keys)
-                else checked.groups.requests(selected.keys)
+            val valid = largeRequests(checked.large, selected.keys)
             selected.clear()
             valid.forEach { selected[it.item.path] = it.item.stamp.size }
             selectedBytes = selected.values.sum()
         }
-        val summary = summary(state.mode)
+        val summary = summary()
         binding.status.text = if (checked.skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, checked.skipped)
         if (checked.stats == null) adapter.submit() else binding.results.adapter = StorageUsageAdapter(checked.stats)
         if (!same) binding.results.scrollToPosition(0)
@@ -191,6 +199,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.stats.isEnabled = !value
         binding.large.isEnabled = !value
         binding.protect.isEnabled = !value
+        binding.review.isEnabled = !value
         binding.duplicates.isEnabled = !moving
         binding.duplicates.setText(if (value && !moving) R.string.cleanup_pause else R.string.cleanup_duplicates)
     }
@@ -244,13 +253,11 @@ class GalleryCleanupActivity : SimpleActivity() {
         }
     }
 
-    private fun summary(mode: CleanupMode): String {
+    private fun summary(): String {
         report.stats?.let {
             return getString(R.string.cleanup_total, it.total.count, it.total.bytes.formatSize()) +
                 "\n" + getString(R.string.cleanup_scope)
         }
-        if (mode == CleanupMode.DUPLICATES) return if (report.groups.isEmpty()) getString(R.string.cleanup_empty)
-            else getString(R.string.cleanup_summary, report.groups.size, report.bytes.formatSize())
         val label = when (filter.kind) {
             MediaKind.ALL -> R.string.cleanup_all
             MediaKind.IMAGES -> R.string.cleanup_images
@@ -276,8 +283,8 @@ class GalleryCleanupActivity : SimpleActivity() {
     }
 
     private fun updateSelection() {
-        binding.select.isVisible = selected.isNotEmpty() || report.groups.isNotEmpty() && report.bytes > 0
-        binding.select.setText(if (selected.isEmpty()) R.string.cleanup_select else R.string.cleanup_clear)
+        binding.select.isVisible = selected.isNotEmpty()
+        binding.select.setText(R.string.cleanup_clear)
         binding.trash.isVisible = selected.isNotEmpty()
         binding.trash.text = getString(R.string.cleanup_trash, selected.size, selectedBytes.formatSize())
     }
@@ -294,7 +301,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 handleDeletePasswordProtection {
                     if (!moving && !libraryIndex.cleanupLocked && snapshot === report && selected.keys == paths && scope == indexScope(persistentOnly = true)) {
-                        move(if (snapshot.large.isEmpty()) snapshot.groups.requests(paths) else largeRequests(snapshot.large, paths))
+                        move(largeRequests(snapshot.large, paths))
                     }
                 }
             }.show()
@@ -323,39 +330,26 @@ class GalleryCleanupActivity : SimpleActivity() {
     }
 
     private class Holder(val row: ItemCleanupBinding) : RecyclerView.ViewHolder(row.root)
-    private class Row(val file: CleanupItem, val group: DuplicateGroup?, val number: Int)
 
     private inner class Results : RecyclerView.Adapter<Holder>() {
-        private val rows = arrayListOf<Row>()
+        fun submit() = notifyDataSetChanged()
 
-        fun submit() {
-            rows.clear()
-            report.groups.forEachIndexed { index, group ->
-                group.files.forEach { rows.add(Row(it, group, index + 1)) }
-            }
-            notifyDataSetChanged()
-        }
-
-        override fun getItemCount() = rows.size + report.large.size
+        override fun getItemCount() = report.large.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
             Holder(ItemCleanupBinding.inflate(LayoutInflater.from(parent.context), parent, false))
 
         override fun onBindViewHolder(holder: Holder, position: Int) = with(holder.row) {
-            val row = rows.getOrNull(position) ?: Row(report.large[position], null, 0)
-            val item = row.file
+            val item = report.large[position]
             val file = File(item.path)
             val text = getProperTextColor()
-            groupTitle.isVisible = row.group?.files?.first() === item
-            groupTitle.setTextColor(getProperPrimaryColor())
-            if (row.group != null) groupTitle.text = getString(R.string.cleanup_group, row.number, row.group.files.size, item.stamp.size.formatSize())
+            groupTitle.isVisible = false
             filename.setTextColor(text)
             filename.text = file.name
             folder.setTextColor(text)
             folder.text = file.parent
             info.setTextColor(getProperPrimaryColor())
-            info.isVisible = item.favorite || row.group == null
             info.text = listOfNotNull(
-                item.stamp.size.formatSize().takeIf { row.group == null },
+                item.stamp.size.formatSize(),
                 getString(R.string.cleanup_favorite).takeIf { item.favorite }
             ).joinToString(" · ")
             loadImage(item.type, item.path, thumbnail, false, true, ROUNDED_CORNERS_SMALL, ObjectKey(item.stamp))
@@ -370,12 +364,6 @@ class GalleryCleanupActivity : SimpleActivity() {
             choose.setOnClickListener {
                 if (choose.isChecked) {
                     selected[item.path] = item.stamp.size
-                    if (row.group != null && row.group.keeper(selected.keys) == null) {
-                        selected.remove(item.path)
-                        choose.isChecked = false
-                        toast(R.string.cleanup_keep)
-                        return@setOnClickListener
-                    }
                     selectedBytes += item.stamp.size
                 } else selectedBytes -= selected.remove(item.path) ?: 0L
                 updateSelection()

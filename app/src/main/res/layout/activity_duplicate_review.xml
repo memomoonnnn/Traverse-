@@ -1,0 +1,37 @@
+<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <org.fossify.commons.views.MyAppBarLayout
+        android:id="@+id/appbar" android:layout_width="match_parent" android:layout_height="wrap_content">
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@color/color_primary" app:title="@string/dup_results"
+            app:titleTextAppearance="@style/AppTheme.ActionBar.TitleTextStyle" />
+    </org.fossify.commons.views.MyAppBarLayout>
+
+    <LinearLayout android:id="@+id/content" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingHorizontal="12dp" app:layout_behavior="@string/appbar_scrolling_view_behavior">
+        <ProgressBar android:id="@+id/progress" style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:indeterminate="true" />
+        <TextView android:id="@+id/summary" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="6dp" android:paddingVertical="8dp" android:textSize="15sp"
+            android:maxLines="3" android:ellipsize="end" android:text="@string/cleanup_waiting" />
+        <HorizontalScrollView android:id="@+id/commands" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:visibility="gone">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button android:id="@+id/sort" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:textAllCaps="false" />
+                <Button android:id="@+id/keep" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:textAllCaps="false" />
+                <Button android:id="@+id/clear" style="?attr/borderlessButtonStyle" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:textAllCaps="false" android:text="@string/cleanup_clear" />
+            </LinearLayout>
+        </HorizontalScrollView>
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent"
+            android:layout_height="0dp" android:layout_weight="1" android:scrollbars="vertical" />
+        <Button android:id="@+id/trash" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textAllCaps="false" android:visibility="gone" />
+    </LinearLayout>
+</androidx.coordinatorlayout.widget.CoordinatorLayout>
