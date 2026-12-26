@@ -416,7 +416,7 @@
     <string name="dup_discard">Clear selection and go back?</string>
     <string name="dup_unselect">Clear and go back</string>
     <string name="dup_destination">Selected albums for cleanup</string>
-    <string name="dup_guide">Tap a row to select. Tap the eye to preview.</string>
+    <string name="dup_guide">Tap to select, hold and drag to select several, or tap the eye to preview.</string>
 
     <string name="dup_every">All statuses</string>
     <string name="dup_pending">Pending</string>

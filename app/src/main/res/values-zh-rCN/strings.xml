@@ -380,7 +380,7 @@
     <string name="dup_discard">清空当前选择并返回？</string>
     <string name="dup_unselect">清空并返回</string>
     <string name="dup_destination">将清理以下相册中的所选副本</string>
-    <string name="dup_guide">点击整行选择，点击右侧眼睛预览。</string>
+    <string name="dup_guide">点击选择，长按滑动连续选择，右侧眼睛预览。</string>
 
     <string name="dup_every">全部状态</string>
     <string name="dup_pending">未审阅</string>

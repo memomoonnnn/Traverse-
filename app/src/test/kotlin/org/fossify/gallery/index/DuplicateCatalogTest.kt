@@ -94,4 +94,18 @@ class DuplicateCatalogTest {
         assertEquals(setOf("/A/a", "/A/other", "/B/c"), choice.paths)
         assertEquals(30L, choice.bytes)
     }
+
+    @Test fun draggingTwiceIsIdempotentAndSkipsTheLastCopyAndFavorites() {
+        val choice = DuplicateSelection()
+        val protected = c.copy(favorite = true)
+        val group = DuplicateGroup(listOf(a, b, protected), "digest")
+        repeat(2) { group.files.forEach { choice.set(group, it, true) } }
+        assertEquals(setOf(a.path, b.path), choice.paths)
+        assertEquals(20L, choice.bytes)
+        group.files.forEach { choice.set(group, it, false) }
+        assertEquals(0L, choice.bytes)
+        pair.files.forEach { choice.set(pair, it, true) }
+        assertEquals(2, choice.paths.size)
+        assertNotNull(pair.keeper(choice.paths))
+    }
 }

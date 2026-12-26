@@ -29,15 +29,52 @@ internal class DuplicateAdapter(
     val preview: (CleanupItem) -> Unit,
     val changed: () -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private var drag: DuplicateDrag? = null
     var readOnly = false
     var rows = emptyList<ReviewRow>()
         set(value) {
+            drag?.stop()
             field = value
             notifyDataSetChanged()
         }
     fun replaceHeading(position: Int, header: ReviewRow.Heading) {
         (rows[position] as ReviewRow.Heading).label = header.label
         notifyItemChanged(position)
+    }
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        super.onAttachedToRecyclerView(recyclerView)
+        val listener = DuplicateDrag(recyclerView, selection) { x, y, selecting ->
+            dragAt(recyclerView, x, y, selecting)
+        }
+        drag = listener
+        recyclerView.addOnItemTouchListener(listener)
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        drag?.let {
+            it.stop()
+            recyclerView.removeOnItemTouchListener(it)
+        }
+        drag = null
+        super.onDetachedFromRecyclerView(recyclerView)
+    }
+
+    private fun dragAt(list: RecyclerView, x: Float, y: Float, selecting: Boolean) {
+        if (readOnly) return
+        val child = list.findChildViewUnder(x, y) ?: return
+        val holder = list.getChildViewHolder(child) as? Copies ?: return
+        val row = rows.getOrNull(holder.bindingAdapterPosition) as? ReviewRow.Copies ?: return
+        for ((index, cell) in holder.cells.withIndex()) {
+            val item = row.items[index] ?: continue
+            val localX = x - child.x - cell.root.x
+            val localY = y - child.y - cell.root.y
+            if (localX < cell.pick.left || localX >= cell.pick.right || localY < 0 || localY >= cell.root.height) continue
+            if ((item.path in selection.paths) == selecting || !selection.set(row.group, item, selecting)) return
+            paint(cell, item, child.context.getProperPrimaryColor(), child.context.getProperTextColor())
+            changed()
+            return
+        }
     }
 
     private val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
@@ -126,28 +163,36 @@ internal class DuplicateAdapter(
         preview.setColorFilter(accent)
         preview.contentDescription = context.getString(R.string.dup_preview) + " " + name.text
         preview.setOnClickListener { this@DuplicateAdapter.preview(item) }
-        fun paint() {
-            val chosen = item.path in selection.paths
-            root.setBackgroundColor(if (chosen) ColorUtils.setAlphaComponent(accent, 44) else Color.TRANSPARENT)
-            check.isChecked = chosen
-            check.isVisible = !readOnly
-            check.isEnabled = !item.favorite
-            pick.isSelected = chosen
-            pick.isEnabled = !readOnly && !item.favorite
-            state.setTextColor(if (chosen || item.favorite) accent else text)
-            state.alpha = if (chosen || item.favorite) 1f else .65f
-            state.setText(when {
-                item.favorite -> R.string.cleanup_favorite
-                chosen -> R.string.dup_picked
-                else -> R.string.dup_retained
-            })
+        paint(cell, item, accent, text)
+        pick.setOnLongClickListener {
+            if (drag?.begin(row.group, item) == true) {
+                paint(cell, item, accent, text)
+                changed()
+            } else context.toast(R.string.cleanup_keep)
+            true
         }
-        paint()
         pick.setOnClickListener {
             if (selection.set(row.group, item, item.path !in selection.paths)) {
-                paint()
+                paint(cell, item, accent, text)
                 changed()
             } else context.toast(R.string.cleanup_keep)
         }
+    }
+
+    private fun paint(cell: ItemDuplicateCopyBinding, item: CleanupItem, accent: Int, text: Int) = with(cell) {
+        val chosen = item.path in selection.paths
+        root.setBackgroundColor(if (chosen) ColorUtils.setAlphaComponent(accent, 44) else Color.TRANSPARENT)
+        check.isChecked = chosen
+        check.isVisible = !readOnly
+        check.isEnabled = !item.favorite
+        pick.isSelected = chosen
+        pick.isEnabled = !readOnly && !item.favorite
+        state.setTextColor(if (chosen || item.favorite) accent else text)
+        state.alpha = if (chosen || item.favorite) 1f else .65f
+        state.setText(when {
+            item.favorite -> R.string.cleanup_favorite
+            chosen -> R.string.dup_picked
+            else -> R.string.dup_retained
+        })
     }
 }
