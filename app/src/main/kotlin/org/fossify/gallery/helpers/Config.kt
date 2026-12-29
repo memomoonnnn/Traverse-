@@ -28,6 +28,13 @@ class Config(context: Context) : BaseConfig(context) {
         get(): Int = prefs.getInt(DIRECTORY_SORT_ORDER, SORT_BY_DATE_MODIFIED or SORT_DESCENDING)
         set(order) = prefs.edit().putInt(DIRECTORY_SORT_ORDER, order).apply()
 
+    fun albumFavoritesOnly(path: String) = prefs.getBoolean("$ALBUM_FAVORITES_ONLY:$path", false)
+
+    fun setAlbumFavoritesOnly(path: String, enabled: Boolean) {
+        val key = "$ALBUM_FAVORITES_ONLY:$path"
+        prefs.edit().apply { if (enabled) putBoolean(key, true) else remove(key) }.apply()
+    }
+
     fun saveFolderGrouping(path: String, value: Int) {
         if (path.isEmpty()) {
             groupBy = value

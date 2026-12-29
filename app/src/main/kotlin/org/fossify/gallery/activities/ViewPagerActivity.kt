@@ -130,6 +130,7 @@ import org.fossify.gallery.extensions.updateFavorite
 import org.fossify.gallery.fragments.PhotoFragment
 import org.fossify.gallery.fragments.VideoFragment
 import org.fossify.gallery.fragments.ViewPagerFragment
+import org.fossify.gallery.helpers.ALBUM_FAVORITES_ONLY
 import org.fossify.gallery.helpers.BOTTOM_ACTION_CHANGE_ORIENTATION
 import org.fossify.gallery.helpers.BOTTOM_ACTION_COPY
 import org.fossify.gallery.helpers.BOTTOM_ACTION_DELETE
@@ -210,6 +211,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             if (active == null) browsePosition = value else active.position = value
         }
     private var mShowAll = false
+    private val favoritesOnly get() = intent.getBooleanExtra(ALBUM_FAVORITES_ONLY, false)
     private val mIsSlideshowActive get() = round?.playing == true
     private var refreshTask: GetMediaAsynctask? = null
     private var pendingRefresh: List<ThumbnailItem>? = null
@@ -1174,7 +1176,9 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             }
 
             runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
                 refreshMenuItems()
+                if (favoritesOnly && !medium.isFavorite) onMediaChanged()
             }
         }
     }
@@ -1346,7 +1350,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
     private fun isDirEmpty(media: ArrayList<Medium>): Boolean {
         return if (media.isEmpty()) {
-            deleteDirectoryIfEmpty()
+            if (!favoritesOnly) deleteDirectoryIfEmpty()
             finish()
             true
         } else {
@@ -1399,9 +1403,12 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private fun refreshViewPager() {
         cancelRefresh()
         val sorting = config.getFolderSorting(if (mShowAll) SHOW_ALL else mDirectory)
-        if (sorting and SORT_BY_RANDOM != 0 && !isExternalIntent() && mMediaFiles.size > 1) return
+        if (!favoritesOnly && sorting and SORT_BY_RANDOM != 0 && !isExternalIntent() && mMediaFiles.size > 1) return
         lateinit var task: GetMediaAsynctask
-        task = GetMediaAsynctask(applicationContext, mDirectory, showAll = mShowAll) { items ->
+        task = GetMediaAsynctask(
+            applicationContext, mDirectory, showAll = mShowAll, favoritesOnly = favoritesOnly,
+            previousOrder = if (favoritesOnly && sorting and SORT_BY_RANDOM != 0) mMediaFiles.toList() else emptyList()
+        ) { items ->
             if (isFinishing || isDestroyed || refreshTask !== task) return@GetMediaAsynctask
             refreshTask = null
             if (task.failed) {

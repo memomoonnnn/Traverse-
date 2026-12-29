@@ -223,6 +223,9 @@
     <string name="extended_details">更多详细信息</string>
     <string name="bottom_actions">底部按钮</string>
     <string name="manage_bottom_actions">管理底部按钮</string>
+    <string name="only_show_favorites">仅显示收藏文件</string>
+    <string name="show_all_in_album">显示相册中的全部文件</string>
+    <string name="no_album_favorites">此相册中没有符合当前筛选条件的收藏文件。</string>
     <string name="toggle_favorite">收藏/取消收藏</string>
     <string name="toggle_file_visibility">隐藏/取消隐藏文件</string>
     <string name="faq_1_title">如何将 Traverse! 设置为本设备的默认相册应用？</string>

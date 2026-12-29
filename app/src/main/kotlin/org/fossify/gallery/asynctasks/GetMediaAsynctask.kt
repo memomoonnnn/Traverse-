@@ -6,6 +6,7 @@ import android.os.SystemClock
 import org.fossify.commons.helpers.FAVORITES
 import org.fossify.commons.helpers.SORT_BY_DATE_MODIFIED
 import org.fossify.commons.helpers.SORT_BY_DATE_TAKEN
+import org.fossify.commons.helpers.SORT_BY_RANDOM
 import org.fossify.commons.helpers.SORT_BY_SIZE
 import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.getFavoritePaths
@@ -20,7 +21,9 @@ import org.fossify.gallery.models.ThumbnailItem
 class GetMediaAsynctask(
     val context: Context, val mPath: String, val isPickImage: Boolean = false, val isPickVideo: Boolean = false,
     val showAll: Boolean, val refreshIndex: Boolean = false,
-    val fromNotification: Boolean = false, val manual: Boolean = false, val callback: (media: ArrayList<ThumbnailItem>) -> Unit
+    val fromNotification: Boolean = false, val manual: Boolean = false, val favoritesOnly: Boolean = false,
+    val previousOrder: List<ThumbnailItem> = emptyList(),
+    val callback: (media: ArrayList<ThumbnailItem>) -> Unit
 ) :
     AsyncTask<Void, Void, ArrayList<ThumbnailItem>>() {
     private val mediaFetcher = MediaFetcher(context)
@@ -60,8 +63,8 @@ class GetMediaAsynctask(
             }
             context.libraryIndex.read(mPath, showAll, fresh = true)?.let { items ->
                 fromIndex = true
-                mediaFetcher.sortMedia(items, folderSorting)
-                return mediaFetcher.groupMedia(items, pathToUse)
+                if (!favoritesOnly) mediaFetcher.sortMedia(items, folderSorting)
+                return prepareMedia(items, pathToUse, folderSorting)
             }
         }
         val getProperDateTaken = folderSorting and SORT_BY_DATE_TAKEN != 0 ||
@@ -118,7 +121,21 @@ class GetMediaAsynctask(
             )
         }
 
-        return mediaFetcher.groupMedia(media, pathToUse)
+        return prepareMedia(media, pathToUse, folderSorting)
+    }
+
+    private fun prepareMedia(media: ArrayList<Medium>, path: String, sorting: Int): ArrayList<ThumbnailItem> {
+        if (favoritesOnly) {
+            media.retainAlbumFavorites(path)
+            if (sorting and SORT_BY_RANDOM != 0 && previousOrder.isNotEmpty()) {
+                media.preserveAlbumOrder(previousOrder)
+            } else {
+                // Match the path-ordered input of paged favorites for ties in the requested sort.
+                if (sorting and SORT_BY_RANDOM == 0) media.sortBy { it.path }
+                mediaFetcher.sortMedia(media, sorting)
+            }
+        }
+        return mediaFetcher.groupMedia(media, path)
     }
 
     override fun onPostExecute(media: ArrayList<ThumbnailItem>) {

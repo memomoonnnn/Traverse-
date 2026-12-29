@@ -260,6 +260,9 @@
 
     <!-- Bottom actions -->
     <string name="manage_bottom_actions">Manage visible bottom actions</string>
+    <string name="only_show_favorites">Show only favorite files</string>
+    <string name="show_all_in_album">Show all files in this album</string>
+    <string name="no_album_favorites">No favorites match the current filters in this album.</string>
     <string name="toggle_favorite">Toggle favorite</string>
     <string name="toggle_file_visibility">Toggle file visibility</string>
 

@@ -246,9 +246,9 @@ internal class LibraryIndex private constructor(private val app: Context) {
         }
     }
 
-    fun openPages(path: String, all: Boolean, cancelled: () -> Boolean): SeekablePages? = connections.read {
+    fun openPages(path: String, all: Boolean, favoritesOnly: Boolean, cancelled: () -> Boolean): SeekablePages? = connections.read {
         val key = if (all) SHOW_ALL else path
-        val favorites = path == FAVORITES
+        val favorites = path == FAVORITES || favoritesOnly
         val config = app.config
         val sorting = config.getFolderSorting(key)
         val grouping = config.getFolderGrouping(key).let {
@@ -261,7 +261,7 @@ internal class LibraryIndex private constructor(private val app: Context) {
         val state = source.state() ?: return null
         val scope = app.indexScope()
         val direct = app.directFiles()
-        val single = !all && !favorites
+        val single = !all && path != FAVORITES
         if (state.status != "ready" || state.scope != scope || state.completed == 0L) return null
 
         fun valid(): Boolean {
@@ -315,7 +315,7 @@ internal class LibraryIndex private constructor(private val app: Context) {
             rows.onEach { it.medium.isFavorite = it.medium.path in paths }
         }
 
-        if (single && grouping == GROUP_BY_NONE) {
+        if (single && !favoritesOnly && grouping == GROUP_BY_NONE) {
             val descending = sorting and SORT_DESCENDING != 0
             val dates = when {
                 sorting and SORT_BY_DATE_TAKEN != 0 -> if (descending) DateOrder.TAKEN_DESC else DateOrder.TAKEN
@@ -326,7 +326,14 @@ internal class LibraryIndex private constructor(private val app: Context) {
         }
 
         val start = SystemClock.elapsedRealtime()
-        val paths = if (favorites) app.favoritesDB.getAllFavoritePaths() else albums.map { it.folder }.filter { it in stamps }
+        val paths = when {
+            favoritesOnly -> app.favoritesDB.getAllFavoritePaths().filter { it.isDirectChildOf(path) }
+            favorites -> app.favoritesDB.getAllFavoritePaths()
+            else -> albums.map { it.folder }.filter { it in stamps }
+        }
+        if (favoritesOnly && paths.isEmpty()) {
+            return OrderedPages(GridSequence(longArrayOf(), emptyMap()), { key, _ -> key }) { emptyList() }
+        }
         if (favorites) {
             // Check every parent even on reuse. Ancestor visibility can change outside Room.
             val checked = hashSetOf<String>()

@@ -88,6 +88,7 @@ import org.fossify.gallery.extensions.showRecycleBinEmptyingDialog
 import org.fossify.gallery.extensions.showRestoreConfirmationDialog
 import org.fossify.gallery.extensions.tryDeleteFileDirItem
 import org.fossify.gallery.extensions.updateWidgets
+import org.fossify.gallery.helpers.ALBUM_FAVORITES_ONLY
 import org.fossify.gallery.helpers.DIRECTORY
 import org.fossify.gallery.helpers.GET_ANY_INTENT
 import org.fossify.gallery.helpers.GET_IMAGE_INTENT
@@ -131,6 +132,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mIsGettingMedia = false
     private var mAllowPickingMultiple = false
     private var mShowAll = false
+    private val isAlbum get() = !mShowAll && mPath.isNotEmpty() && mPath != RECYCLE_BIN && mPath != FAVORITES
+    private var favoritesOnly = false
     private var mLoadedInitialPhotos = false
     private var mShowLoadingIndicator = true
     private var mWasFullscreenViewOpen = false
@@ -206,16 +209,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 grid.post { if (!isDestroyed) getMediaAdapter()?.preload(binding.mediaGrid) }
             }
         }
+        storeStateVariables()
+        favoritesOnly = isAlbum && config.albumFavoritesOnly(mPath)
         setupOptionsMenu()
         refreshMenuItems()
-        storeStateVariables()
         setupEdgeToEdge(
             padTopSystem = listOf(binding.mediaMenu),
             padBottomImeAndSystem = listOf(binding.mediaGrid)
         )
 
         binding.mediaEmptyTextPlaceholder2.setOnClickListener {
-            showFilterMediaDialog()
+            if (favoritesOnly) toggleAlbumFavorites() else showFilterMediaDialog()
         }
 
         updateWidgets()
@@ -294,7 +298,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
         // do not refresh Random sorted files after opening a fullscreen image and going Back
         val isRandomSorting = config.getFolderSorting(if (mShowAll) SHOW_ALL else mPath) and SORT_BY_RANDOM != 0
-        if (mMedia.isEmpty() || !isRandomSorting || (isRandomSorting && !mWasFullscreenViewOpen)) {
+        if (favoritesOnly || mMedia.isEmpty() || !isRandomSorting || !mWasFullscreenViewOpen) {
             if (shouldSkipAuthentication()) {
                 tryLoadGallery(restorePosition)
             } else {
@@ -384,6 +388,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 && File(config.defaultFolder).compareTo(File(mPath)) == 0
 
         binding.mediaMenu.requireToolbar().menu.apply {
+            findItem(R.id.only_show_favorites).apply {
+                isVisible = isAlbum
+                isChecked = favoritesOnly
+            }
             findItem(R.id.group).isVisible = !config.scrollHorizontally
 
             findItem(R.id.empty_recycle_bin).isVisible = mPath == RECYCLE_BIN
@@ -426,6 +434,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             when (menuItem.itemId) {
                 R.id.sort -> showSortingDialog()
                 R.id.filter -> showFilterMediaDialog()
+                R.id.only_show_favorites -> toggleAlbumFavorites()
                 R.id.empty_recycle_bin -> emptyRecycleBin()
                 R.id.empty_disable_recycle_bin -> emptyAndDisableRecycleBin()
                 R.id.restore_all_files -> restoreAllFiles()
@@ -482,8 +491,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         if (text.isEmpty()) {
             handleGridSpacing()
             getMediaAdapter()?.updateMedia(mMedia)
-            binding.mediaEmptyTextPlaceholder.beGone()
-            binding.mediaFastscroller.beVisible()
+            val emptyFavorites = favoritesOnly && mMedia.isEmpty() && !mIsGettingMedia
+            if (emptyFavorites) binding.mediaEmptyTextPlaceholder.setText(R.string.no_album_favorites)
+            binding.mediaEmptyTextPlaceholder.beVisibleIf(emptyFavorites)
+            binding.mediaFastscroller.beVisibleIf(!emptyFavorites)
             return
         }
         if (pages != null) {
@@ -556,7 +567,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun getMediaAdapter() = binding.mediaGrid.adapter as? MediaAdapter
 
     private fun setupAdapter() {
-        if (!mShowAll && isDirEmpty()) {
+        if (!mShowAll && !favoritesOnly && isDirEmpty()) {
             return
         }
 
@@ -618,6 +629,20 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             binding.mediaGrid.adapter = null
             getMedia()
         }
+    }
+
+    private fun toggleAlbumFavorites() {
+        favoritesOnly = !favoritesOnly
+        config.setAlbumFavoritesOnly(mPath, favoritesOnly)
+        refreshMenuItems()
+        // Invalidate any in-flight page, and never hand off the previous unfiltered list.
+        mLoadedInitialPhotos = false
+        mMedia = arrayListOf()
+        getMediaAdapter()?.updateMedia(mMedia)
+        binding.mediaEmptyTextPlaceholder.beGone()
+        binding.mediaEmptyTextPlaceholder2.beGone()
+        binding.loadingIndicator.show()
+        getMedia()
     }
 
     private fun showFilterMediaDialog() {
@@ -727,6 +752,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         whenComplete = null
         if (!manual && !fromNotification && mPath != RECYCLE_BIN &&
             !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent && mLastSearchedText.isEmpty()) {
+            val onlyFavorites = favoritesOnly
             val start = SystemClock.elapsedRealtime()
             val lastVisible = (binding.mediaGrid.layoutManager as? GridLayoutManager)?.findLastVisibleItemPosition() ?: -1
             val minimum = gridLoadMinimum(initial, lastVisible, restorePosition)
@@ -736,12 +762,12 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                     if (mShowAll && !libraryIndex.sync(MediaFetcher(applicationContext), ScanTrigger.ALL_MEDIA, cancelled)) {
                         return@runCatching null
                     }
-                    val source = libraryIndex.openPages(mPath, mShowAll, cancelled) ?: return@runCatching null
+                    val source = libraryIndex.openPages(mPath, mShowAll, onlyFavorites, cancelled) ?: return@runCatching null
                     GridPages(source).takeIf { it.open(minimum) { mediaRequest != request } }
                 }.onFailure { Diagnostics.event("grid page fallback", it) }.getOrNull()
                 runOnUiThread {
                     if (request != mediaRequest || isDestroyed) return@runOnUiThread
-                    if (result == null || result.items.isEmpty() || mLastSearchedText.isNotEmpty()) {
+                    if (result == null || (result.items.isEmpty() && !onlyFavorites) || mLastSearchedText.isNotEmpty()) {
                         loadUnpaged(request, initial, fromNotification, manual, synced = mShowAll)
                     } else {
                         pages = result.takeUnless { it.complete }
@@ -868,7 +894,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun loadUnpaged(request: Long, initial: Boolean, fromNotification: Boolean, manual: Boolean, synced: Boolean = false) {
-        if (!initial || mPath == FAVORITES) {
+        if (!initial || mPath == FAVORITES || favoritesOnly) {
             startAsyncTask(request, fromNotification, manual, synced)
         } else {
             getCachedMedia(
@@ -891,12 +917,16 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     private fun startAsyncTask(request: Long, fromNotification: Boolean, manual: Boolean, synced: Boolean = false) {
         mCurrAsyncTask?.stopFetching()
+        val taskFavoritesOnly = favoritesOnly
         mCurrAsyncTask = GetMediaAsynctask(
             context = applicationContext,
             mPath = mPath,
             isPickImage = mIsGetImageIntent && !mIsGetVideoIntent,
             isPickVideo = mIsGetVideoIntent && !mIsGetImageIntent,
             showAll = mShowAll,
+            favoritesOnly = taskFavoritesOnly,
+            previousOrder = if (taskFavoritesOnly && !manual && getMediaAdapter() != null &&
+                config.getFolderSorting(mPath) and SORT_BY_RANDOM != 0) mMedia.toList() else emptyList(),
             refreshIndex = !synced,
             fromNotification = fromNotification,
             manual = manual
@@ -913,7 +943,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             }
             val indexed = mCurrAsyncTask?.fromIndex == true
             ensureBackgroundThread {
-                val oldMedia = if (indexed) emptyList() else mMedia.toList()
+                val oldMedia = if (indexed || taskFavoritesOnly) emptyList() else mMedia.toList()
                 val newMedia = it
                 try {
                     if (request != mediaRequest) return@ensureBackgroundThread
@@ -1221,6 +1251,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             putExtra(PATH, path)
             putExtra(SHOW_ALL, mShowAll)
             putExtra(SHOW_FAVORITES, mPath == FAVORITES)
+            putExtra(ALBUM_FAVORITES_ONLY, favoritesOnly)
             putExtra(SHOW_RECYCLE_BIN, mPath == RECYCLE_BIN)
             putExtra(IS_FROM_GALLERY, true)
             putExtra(SLIDESHOW_START_ON_ENTER, slideshow)
@@ -1261,7 +1292,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             binding.mediaEmptyTextPlaceholder2.beVisibleIf(media.isEmpty() && !isFromCache)
 
             if (binding.mediaEmptyTextPlaceholder.isVisible()) {
-                binding.mediaEmptyTextPlaceholder.text = getString(R.string.no_media_with_filters)
+                binding.mediaEmptyTextPlaceholder.setText(if (favoritesOnly) R.string.no_album_favorites else R.string.no_media_with_filters)
+                binding.mediaEmptyTextPlaceholder2.setText(if (favoritesOnly) R.string.show_all_in_album else R.string.change_filters_underlined)
             }
             binding.mediaFastscroller.beVisibleIf(binding.mediaEmptyTextPlaceholder.isGone())
             setupAdapter()
@@ -1345,7 +1377,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 }
             }
 
-            if (pages != null) {
+            if (pages != null || favoritesOnly) {
                 libraryIndex.changed(mPath)
                 getMedia()
             } else if (mMedia.isEmpty()) {
