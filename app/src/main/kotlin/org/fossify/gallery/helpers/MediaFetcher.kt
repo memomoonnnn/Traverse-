@@ -121,6 +121,11 @@ class MediaFetcher(val context: Context) {
         }
     }
 
+    internal fun canLocateFavorite(path: String): Boolean {
+        val file = File(path)
+        return favoriteVisibility()(file) && file.isFile && file.canRead()
+    }
+
     private fun visibleFavorites(paths: Set<String>, onChecked: ((Int) -> Unit)?): Iterable<File> {
         val visible = favoriteVisibility()
         return favoriteFiles(paths, { shouldStop }, onChecked) { file ->

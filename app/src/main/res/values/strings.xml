@@ -263,6 +263,9 @@
     <string name="only_show_favorites">Show only favorite files</string>
     <string name="show_all_in_album">Show all files in this album</string>
     <string name="no_album_favorites">No favorites match the current filters in this album.</string>
+    <string name="locate_in_album">Locate in album</string>
+    <string name="locate_in_album_setting">Locate in album (Favorites only)</string>
+    <string name="album_location_unavailable">This file is no longer visible in its album.</string>
     <string name="toggle_favorite">Toggle favorite</string>
     <string name="toggle_file_visibility">Toggle file visibility</string>
 

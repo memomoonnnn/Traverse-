@@ -126,7 +126,8 @@ class MediaAdapter(
 
     private val selection = GridSelectionKeys()
     private val config = activity.config
-    private val viewType = config.getFolderViewType(if (config.showAll) SHOW_ALL else path)
+    private val settingsPath = if (config.showAll && path.isEmpty()) SHOW_ALL else path
+    private val viewType = config.getFolderViewType(settingsPath)
     private val isListViewType = viewType == VIEW_TYPE_LIST
     private var rotatedImagePaths = ArrayList<String>()
     var loadAll: (() -> Unit) -> Unit = { it() }
@@ -149,7 +150,7 @@ class MediaAdapter(
     private var displayFilenames = config.displayFileNames
     private var showFileTypes = config.showThumbnailFileTypes
 
-    var sorting = config.getFolderSorting(if (config.showAll) SHOW_ALL else path)
+    var sorting = config.getFolderSorting(settingsPath)
     var dateFormat = config.dateFormat
     var timeFormat = activity.getTimeFormat()
 

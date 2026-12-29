@@ -89,7 +89,7 @@ class GetMediaAsynctask(
             if (isCancelled || mediaFetcher.shouldStop) return arrayListOf()
             if (indexed != null) {
                 fromIndex = true
-                val media = mediaFetcher.groupMedia(indexed, FAVORITES)
+                val media = prepareMedia(indexed, FAVORITES, folderSorting)
                 Diagnostics.event("favorites album loaded files=${indexed.size} elapsedMs=${SystemClock.elapsedRealtime() - start}")
                 return media
             }
@@ -125,15 +125,13 @@ class GetMediaAsynctask(
     }
 
     private fun prepareMedia(media: ArrayList<Medium>, path: String, sorting: Int): ArrayList<ThumbnailItem> {
-        if (favoritesOnly) {
-            media.retainAlbumFavorites(path)
-            if (sorting and SORT_BY_RANDOM != 0 && previousOrder.isNotEmpty()) {
-                media.preserveAlbumOrder(previousOrder)
-            } else {
-                // Match the path-ordered input of paged favorites for ties in the requested sort.
-                if (sorting and SORT_BY_RANDOM == 0) media.sortBy { it.path }
-                mediaFetcher.sortMedia(media, sorting)
-            }
+        if (favoritesOnly) media.retainAlbumFavorites(path)
+        if (sorting and SORT_BY_RANDOM != 0 && previousOrder.isNotEmpty()) {
+            media.preserveAlbumOrder(previousOrder)
+        } else if (favoritesOnly) {
+            // Match the path-ordered input of paged favorites for ties in the requested sort.
+            if (sorting and SORT_BY_RANDOM == 0) media.sortBy { it.path }
+            mediaFetcher.sortMedia(media, sorting)
         }
         return mediaFetcher.groupMedia(media, path)
     }

@@ -4,6 +4,7 @@ import org.fossify.gallery.extensions.deferCleanupWrite
 import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.drawable.GradientDrawable
 import android.os.AsyncTask
 import android.os.Bundle
 import android.os.Handler
@@ -11,6 +12,7 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.RelativeLayout
 import androidx.core.net.toUri
+import androidx.core.view.doOnDetach
 import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -95,6 +97,7 @@ import org.fossify.gallery.helpers.GET_IMAGE_INTENT
 import org.fossify.gallery.helpers.GET_VIDEO_INTENT
 import org.fossify.gallery.helpers.GridSpacingItemDecoration
 import org.fossify.gallery.helpers.IS_IN_RECYCLE_BIN
+import org.fossify.gallery.helpers.LOCATE_IN_ALBUM
 import org.fossify.gallery.helpers.MAX_COLUMN_COUNT
 import org.fossify.gallery.helpers.MediaFetcher
 import org.fossify.gallery.helpers.PATH
@@ -134,6 +137,8 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private var mShowAll = false
     private val isAlbum get() = !mShowAll && mPath.isNotEmpty() && mPath != RECYCLE_BIN && mPath != FAVORITES
     private var favoritesOnly = false
+    private val openingSourceAlbum get() = intent.hasExtra(LOCATE_IN_ALBUM)
+    private var pendingLocation: String? = null
     private var mLoadedInitialPhotos = false
     private var mShowLoadingIndicator = true
     private var mWasFullscreenViewOpen = false
@@ -186,6 +191,11 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
         try {
             mPath = intent.getStringExtra(DIRECTORY) ?: ""
+            pendingLocation = if (savedInstanceState == null) {
+                intent.getStringExtra(LOCATE_IN_ALBUM)
+            } else {
+                savedInstanceState.getString(LOCATE_IN_ALBUM)
+            }
         } catch (e: Exception) {
             showErrorToast(e)
             finish()
@@ -223,6 +233,11 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         updateWidgets()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(LOCATE_IN_ALBUM, pendingLocation)
     }
 
     override fun onStart() {
@@ -351,7 +366,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (config.showAll && !isChangingConfigurations) {
+        if (config.showAll && !openingSourceAlbum && !isChangingConfigurations) {
             config.temporarilyShowHidden = false
             config.tempSkipDeleteConfirmation = false
             config.tempSkipRecycleBin = false
@@ -365,7 +380,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             binding.mediaMenu.closeSearch()
             true
         } else {
-            if (config.showAll) {
+            if (config.showAll && !openingSourceAlbum) {
                 appLockManager.lock()
             }
 
@@ -425,6 +440,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         binding.mediaMenu.setupMenu()
 
         binding.mediaMenu.onSearchTextChangedListener = { text ->
+            if (text.isNotEmpty()) pendingLocation = null
             mLastSearchedText = text
             searchQueryChanged(text)
             binding.mediaRefreshLayout.isEnabled = text.isEmpty() && config.enablePullToRefresh
@@ -483,7 +499,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mStoredMarkFavoriteItems = markFavoriteItems
             mStoredThumbnailSpacing = thumbnailSpacing
             mStoredRoundedCorners = fileRoundedCorners
-            mShowAll = showAll && mPath != RECYCLE_BIN && mPath != FAVORITES
+            mShowAll = showAll && !openingSourceAlbum && mPath != RECYCLE_BIN && mPath != FAVORITES
         }
     }
 
@@ -632,6 +648,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun toggleAlbumFavorites() {
+        pendingLocation = null
         favoritesOnly = !favoritesOnly
         config.setAlbumFavoritesOnly(mPath, favoritesOnly)
         refreshMenuItems()
@@ -753,6 +770,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         if (!manual && !fromNotification && mPath != RECYCLE_BIN &&
             !mIsGetImageIntent && !mIsGetVideoIntent && !mIsGetAnyIntent && mLastSearchedText.isEmpty()) {
             val onlyFavorites = favoritesOnly
+            val target = pendingLocation
             val start = SystemClock.elapsedRealtime()
             val lastVisible = (binding.mediaGrid.layoutManager as? GridLayoutManager)?.findLastVisibleItemPosition() ?: -1
             val minimum = gridLoadMinimum(initial, lastVisible, restorePosition)
@@ -763,7 +781,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                         return@runCatching null
                     }
                     val source = libraryIndex.openPages(mPath, mShowAll, onlyFavorites, cancelled) ?: return@runCatching null
-                    GridPages(source).takeIf { it.open(minimum) { mediaRequest != request } }
+                    GridPages(source).takeIf { it.open(minimum, target) { mediaRequest != request } }
                 }.onFailure { Diagnostics.event("grid page fallback", it) }.getOrNull()
                 runOnUiThread {
                     if (request != mediaRequest || isDestroyed) return@runOnUiThread
@@ -894,7 +912,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun loadUnpaged(request: Long, initial: Boolean, fromNotification: Boolean, manual: Boolean, synced: Boolean = false) {
-        if (!initial || mPath == FAVORITES || favoritesOnly) {
+        if (!initial || mPath == FAVORITES || favoritesOnly || pendingLocation != null) {
             startAsyncTask(request, fromNotification, manual, synced)
         } else {
             getCachedMedia(
@@ -1285,6 +1303,17 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 else layout.getDecoratedTop(it) - layout.paddingTop
             } else null
 
+            val target = pendingLocation
+            val targetPosition = if (target == null) RecyclerView.NO_POSITION else {
+                media.indexOfFirst { it is Medium && it.path == target }
+            }
+            if (target != null && targetPosition == RecyclerView.NO_POSITION) {
+                // A vanished target must never trigger empty-directory cleanup.
+                toast(R.string.album_location_unavailable)
+                finish()
+                return@runOnUiThread
+            }
+            pendingLocation = null
             mMedia = media
             binding.loadingIndicator.hide()
             binding.mediaRefreshLayout.isRefreshing = false
@@ -1297,7 +1326,9 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             }
             binding.mediaFastscroller.beVisibleIf(binding.mediaEmptyTextPlaceholder.isGone())
             setupAdapter()
-            if (offset != null && path != null) {
+            if (target != null && layout != null) {
+                revealLocation(layout, targetPosition, target)
+            } else if (offset != null && path != null) {
                 val position = media.indexOfFirst { it is Medium && it.path == path }
                 if (position >= 0 && position != anchor) layout?.scrollToPositionWithOffset(position, offset)
             }
@@ -1314,6 +1345,24 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                 } catch (e: Exception) {
                 }
             }.start()
+        }
+    }
+
+    private fun revealLocation(layout: GridLayoutManager, position: Int, path: String) {
+        val grid = binding.mediaGrid
+        val extent = if (layout.orientation == RecyclerView.HORIZONTAL) grid.width else grid.height
+        layout.scrollToPositionWithOffset(position, extent / 3)
+        grid.doOnPreDraw {
+            if (mLastSearchedText.isNotEmpty() || (mMedia.getOrNull(position) as? Medium)?.path != path) return@doOnPreDraw
+            val view = layout.findViewByPosition(position) ?: return@doOnPreDraw
+            val mark = GradientDrawable().apply {
+                setBounds(0, 0, view.width, view.height)
+                setStroke(resources.getDimensionPixelSize(org.fossify.commons.R.dimen.small_margin), getProperPrimaryColor())
+                setColor(0x33FFFFFF)
+            }
+            view.overlay.add(mark)
+            view.doOnDetach { view.overlay.remove(mark) }
+            grid.postDelayed({ view.overlay.remove(mark) }, 2000)
         }
     }
 

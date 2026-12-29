@@ -135,6 +135,7 @@ import org.fossify.gallery.helpers.BOTTOM_ACTION_CHANGE_ORIENTATION
 import org.fossify.gallery.helpers.BOTTOM_ACTION_COPY
 import org.fossify.gallery.helpers.BOTTOM_ACTION_DELETE
 import org.fossify.gallery.helpers.BOTTOM_ACTION_EDIT
+import org.fossify.gallery.helpers.BOTTOM_ACTION_LOCATE_IN_ALBUM
 import org.fossify.gallery.helpers.BOTTOM_ACTION_MOVE
 import org.fossify.gallery.helpers.BOTTOM_ACTION_PROPERTIES
 import org.fossify.gallery.helpers.BOTTOM_ACTION_RENAME
@@ -154,6 +155,9 @@ import org.fossify.gallery.helpers.GO_TO_PREV_ITEM
 import org.fossify.gallery.helpers.HIDE_SYSTEM_UI_DELAY
 import org.fossify.gallery.helpers.IS_VIEW_INTENT
 import org.fossify.gallery.helpers.MAX_PRINT_SIDE_SIZE
+import org.fossify.gallery.helpers.DIRECTORY
+import org.fossify.gallery.helpers.LOCATE_IN_ALBUM
+import org.fossify.gallery.helpers.MediaFetcher
 import org.fossify.gallery.helpers.PATH
 import org.fossify.gallery.helpers.PORTRAIT_PATH
 import org.fossify.gallery.helpers.RECYCLE_BIN
@@ -194,6 +198,7 @@ import kotlin.math.min
 class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, ViewPagerFragment.FragmentListener {
     companion object {
         private const val REQUEST_VIEW_VIDEO = 1
+        private const val REQUEST_SOURCE_ALBUM = 2
         private const val SAVED_PATH = "current_path"
     }
 
@@ -418,7 +423,9 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, resultData: Intent?) {
-        if (requestCode == REQUEST_EDIT_IMAGE && resultCode == Activity.RESULT_OK && resultData != null) {
+        if (requestCode == REQUEST_SOURCE_ALBUM) {
+            initFavorites(refreshIfChanged = true)
+        } else if (requestCode == REQUEST_EDIT_IMAGE && resultCode == Activity.RESULT_OK && resultData != null) {
             forceRefresh = true
             refreshViewPager()
         } else if (requestCode == REQUEST_SET_AS && resultCode == Activity.RESULT_OK) {
@@ -595,9 +602,16 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         initBottomActionsLayout()
     }
 
-    private fun initFavorites() {
+    private fun initFavorites(refreshIfChanged: Boolean = false) {
         ensureBackgroundThread {
-            mFavoritePaths = getFavoritePaths().toHashSet()
+            val paths = getFavoritePaths().toHashSet()
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                val changed = paths != mFavoritePaths
+                mFavoritePaths = paths
+                refreshMenuItems()
+                if (refreshIfChanged && changed) onMediaChanged()
+            }
         }
     }
 
@@ -1047,6 +1061,12 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             toggleFavorite()
         }
 
+        binding.bottomActions.bottomLocateInAlbum.apply {
+            beVisibleIf(mDirectory == FAVORITES && currentMedium != null && visibleBottomActions and BOTTOM_ACTION_LOCATE_IN_ALBUM != 0)
+            setOnLongClickListener { toast(R.string.locate_in_album); true }
+            setOnClickListener { locateInAlbum() }
+        }
+
         binding.bottomActions.bottomEdit.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_EDIT != 0 && currentMedium?.isSVG() == false)
         binding.bottomActions.bottomEdit.setOnLongClickListener { toast(R.string.edit); true }
         binding.bottomActions.bottomEdit.setOnClickListener {
@@ -1162,6 +1182,26 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
 
         binding.bottomActions.bottomRotate.beVisibleIf(config.visibleBottomActions and BOTTOM_ACTION_ROTATE != 0 && getCurrentMedium()?.isImage() == true)
         binding.bottomActions.bottomChangeOrientation.setImageResource(getChangeOrientationIcon())
+    }
+
+    private fun locateInAlbum() {
+        val path = getCurrentMedium()?.path ?: return
+        if (mDirectory != FAVORITES || pagerMoving) return
+        ensureBackgroundThread {
+            val available = MediaFetcher(applicationContext).canLocateFavorite(path)
+            runOnUiThread {
+                if (!viewerResumed || isFinishing || isDestroyed || getCurrentPath() != path) return@runOnUiThread
+                if (!available) {
+                    toast(R.string.album_location_unavailable)
+                    return@runOnUiThread
+                }
+                // Let MediaActivity perform its own permission and folder lock checks.
+                startActivityForResult(Intent(this, MediaActivity::class.java).apply {
+                    putExtra(DIRECTORY, path.getParentPath())
+                    putExtra(LOCATE_IN_ALBUM, path)
+                }, REQUEST_SOURCE_ALBUM)
+            }
+        }
     }
 
     private fun toggleFavorite() {
@@ -1403,11 +1443,12 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     private fun refreshViewPager() {
         cancelRefresh()
         val sorting = config.getFolderSorting(if (mShowAll) SHOW_ALL else mDirectory)
-        if (!favoritesOnly && sorting and SORT_BY_RANDOM != 0 && !isExternalIntent() && mMediaFiles.size > 1) return
+        val keepOrder = sorting and SORT_BY_RANDOM != 0 && !isExternalIntent()
+        if (keepOrder && !favoritesOnly && mDirectory != FAVORITES && mMediaFiles.size > 1) return
         lateinit var task: GetMediaAsynctask
         task = GetMediaAsynctask(
             applicationContext, mDirectory, showAll = mShowAll, favoritesOnly = favoritesOnly,
-            previousOrder = if (favoritesOnly && sorting and SORT_BY_RANDOM != 0) mMediaFiles.toList() else emptyList()
+            previousOrder = if (keepOrder) mMediaFiles.toList() else emptyList()
         ) { items ->
             if (isFinishing || isDestroyed || refreshTask !== task) return@GetMediaAsynctask
             refreshTask = null

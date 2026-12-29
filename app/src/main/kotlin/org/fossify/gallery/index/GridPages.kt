@@ -30,11 +30,20 @@ internal class GridPages(private val source: SeekablePages) {
     }
 
     // Returning from the viewer may require walking many cursors. Trim as we go.
-    fun open(minimum: Int, cancelled: () -> Boolean): Boolean {
-        while (more && items.size < minimum) {
+    fun open(minimum: Int, target: String? = null, cancelled: () -> Boolean): Boolean {
+        // Inspect only the new page. Older pages may already contain eviction markers.
+        var seeking = target != null
+        var required = minimum
+        while (more && (seeking || items.size < required)) {
             if (cancelled()) return false
             val checkpoint = source.fork()
-            append(checkpoint, source.next() ?: return false)
+            val page = source.next() ?: return false
+            if (seeking && page.items.any { it is Medium && it.path == target }) {
+                seeking = false
+                // Leave room to center even the last item of a page.
+                required = items.size + page.items.size + MEDIA_PAGE_SIZE
+            }
+            append(checkpoint, page)
             trim(items.lastIndex, items.lastIndex, { false }) { _, _ -> }
         }
         return true

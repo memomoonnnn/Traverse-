@@ -27,6 +27,32 @@ class GridPagesTest {
     }
 
     @Test
+    fun locatingAnAlbumItemWalksPastEvictedPagesAndCountsSectionHeaders() {
+        val grid = GridPages(source(500_000, grouped = true))
+        val target = MEDIA_PAGE_SIZE * 1000
+        assertTrue(grid.open(MEDIA_PAGE_SIZE, "/a/$target") { false })
+        assertSame(UnloadedMedium, grid.items[1])
+        assertEquals("/a/$target", (grid.items[target] as Medium).path)
+        assertEquals(target + MEDIA_PAGE_SIZE + 1, grid.items.size)
+        assertTrue(grid.items.count { it is Medium } <= 5 * MEDIA_PAGE_SIZE)
+        assertEquals("/a/1", (grid.request(1, 5, 48)!!.invoke()!!.page.items[1] as Medium).path)
+    }
+
+    @Test
+    fun locatingIsExactAndStopsWhenCancelledOrInvalidated() {
+        val missing = GridPages(source(1000))
+        assertTrue(missing.open(MEDIA_PAGE_SIZE, "/A/1") { false })
+        assertEquals(1000, missing.items.size)
+        assertFalse(missing.items.any { it is Medium && it.path == "/A/1" })
+        val cancelled = GridPages(source(1000))
+        assertFalse(cancelled.open(MEDIA_PAGE_SIZE, "/a/999") { cancelled.items.isNotEmpty() })
+        assertEquals(MEDIA_PAGE_SIZE, cancelled.items.size)
+        var reads = 0
+        val invalidated = GridPages(source(1000) { ++reads < 2 })
+        assertFalse(invalidated.open(MEDIA_PAGE_SIZE, "/a/999") { false })
+    }
+
+    @Test
     fun halfMillionRowsCanBeRevisitedWithoutKeepingAllMedia() {
         val grid = GridPages(source(500_000))
         assertTrue(grid.open(500_000) { false })
