@@ -128,6 +128,9 @@ abstract class IndexDao {
         WHERE albums.scope = :scope AND files.type = :type AND files.size > 0 GROUP BY files.folder""")
     abstract fun imageAlbums(scope: String, type: Int): List<DuplicateAlbum>
 
+    @Query("SELECT COUNT(*) FROM files WHERE folder = :folder AND type = :type AND size > 0")
+    abstract fun imageCount(folder: String, type: Int): Int
+
     @Query("""SELECT files.fileKey, filename, full_path, size, version, aspect, colors FROM files
         LEFT JOIN image_signatures ON files.fileKey = image_signatures.fileKey
         WHERE folder = :folder AND filename > :after AND type = :type AND size > 0

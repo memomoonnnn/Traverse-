@@ -19,4 +19,4 @@ internal fun List<DuplicateGroup>.excluding(protected: Set<String>): List<Duplic
 }
 
 internal fun TrashRequest.protectedBy(albums: Set<String>) =
-    keeper != null && (item.album in albums || keeper.album in albums)
+    reference?.let { item.album in albums || it.album in albums } == true

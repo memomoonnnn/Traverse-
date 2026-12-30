@@ -9,8 +9,14 @@ import org.fossify.gallery.extensions.mediaDB
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import java.io.File
 
-internal data class TrashRequest(val item: CleanupItem, val keeper: CleanupItem? = null, val digest: String? = null) {
-    init { require((keeper == null) == (digest == null)) }
+internal data class TrashRequest(val item: CleanupItem, val keeper: CleanupItem? = null, val digest: String? = null,
+    val similarKeeper: CleanupItem? = null
+) {
+    init {
+        require((keeper == null) == (digest == null))
+        require(keeper == null || similarKeeper == null)
+    }
+    val reference get() = keeper ?: similarKeeper
 }
 
 internal fun List<DuplicateGroup>.requests(selected: Set<String>): List<TrashRequest> = flatMap { group ->
@@ -18,12 +24,29 @@ internal fun List<DuplicateGroup>.requests(selected: Set<String>): List<TrashReq
     group.files.filter { !it.favorite && it.path in selected }.map { TrashRequest(it, keeper, group.digest) }
 }
 
+// A path can occur in multiple comparisons. Never let a selection remove both
+// sides of any displayed pair, or submit the same source twice.
+internal fun similarRequests(pairs: List<SimilarPair>, selected: Set<String>): List<TrashRequest> {
+    val requests = linkedMapOf<String, TrashRequest>()
+    for ((a, b) in pairs) {
+        if (a.path in selected && b.path in selected) return emptyList()
+        val item = when {
+            a.path in selected -> a
+            b.path in selected -> b
+            else -> continue
+        }
+        if (!item.favorite) requests[item.path] = TrashRequest(item, similarKeeper = if (a === item) b else a)
+    }
+    return requests.values.toList()
+}
+
 // A bin name is derived from the original path. Reusing an existing name would destroy an older backup.
 internal fun copyToBin(
     request: TrashRequest, destination: File, current: (File) -> FileStamp?,
     checkActive: () -> Unit, allowed: () -> Boolean, reserve: () -> Boolean
 ): Boolean {
-    val (item, keeper, expected) = request
+    val (item, _, expected) = request
+    val keeper = request.reference
     val source = File(item.path)
     val kept = keeper?.let { File(it.path) }
     fun unchanged() = current(source) == item.stamp && (kept == null || current(kept) == keeper.stamp)
@@ -39,7 +62,7 @@ internal fun copyToBin(
         }
         if (expected != null && digest != expected) return false
         if (checksum(destination, item.stamp.size, checkActive) != digest) return false
-        if (kept != null && checksum(kept, keeper.stamp.size, checkActive) != digest) return false
+        if (expected != null && kept != null && checksum(kept, keeper.stamp.size, checkActive) != digest) return false
         destination.setLastModified(item.stamp.modified)
         checkActive()
         if (!allowed() || !unchanged()) return false
@@ -66,7 +89,7 @@ internal fun Context.trash(
                 val success = copyToBin(request, bin, ::stamp, checkActive, allowed = {
                     val visible = StorageVisibility(this)
                     canReadIndex() && directFiles() && config.useRecycleBin && indexScope() == scope &&
-                        !request.protectedBy(protectedAlbums) && visible.file(source) && (request.keeper == null || visible.file(File(request.keeper.path))) &&
+                        !request.protectedBy(protectedAlbums) && visible.file(source) && (request.reference?.let { visible.file(File(it.path)) } != false) &&
                         !favoritesDB.isFavorite(path) && source.canWrite()
                 }, reserve = {
                     mediaDB.reserveBinEntry(path, RECYCLE_BIN + path, System.currentTimeMillis()) == 1

@@ -162,4 +162,19 @@ class DuplicateFinderTest {
         assertFalse(bin.exists())
         assertTrue(File(request.item.path).exists())
     }
+
+    @Test fun similarMoveNeedsLiveReferenceAndVerifiesTheActualBackup() {
+        val a = add("a", "jpeg".toByteArray())
+        val b = add("b", "avif".toByteArray())
+        fun item(file: File) = CleanupItem(file.path, current(file)!!, 1, false)
+        val request = TrashRequest(item(a), similarKeeper = item(b))
+        assertTrue(request.protectedBy(setOf(a.parent!!)))
+        changes[b.path] = 9
+        assertFalse(copyToBin(request, bin, ::current, {}, { true }, { true }))
+        assertTrue(a.exists())
+        changes.clear()
+        assertTrue(copyToBin(request, bin, ::current, {}, { true }, { true }))
+        assertEquals("jpeg", bin.readText())
+        assertEquals("avif", b.readText())
+    }
 }

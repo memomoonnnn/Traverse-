@@ -64,4 +64,18 @@ class SimilarImagesTest {
         assertEquals(2000, finder.results().size)
         assertTrue(finder.limited)
     }
+
+    @Test fun overlappingPairsStayIndependentAndSelectionsCannotRemoveBothSides() {
+        val a = image("/a/a", 1).item
+        val b = image("/b/b", 2).item
+        val c = image("/a/c", 3).item
+        val pairs = listOf(SimilarPair(a, b, 97), SimilarPair(b, c, 96))
+        assertEquals(1, similarRequests(pairs, setOf(b.path)).size)
+        assertTrue(similarRequests(pairs, setOf(a.path, b.path)).isEmpty())
+        assertEquals(2, similarRequests(pairs, setOf(a.path, c.path)).size)
+        val live = CleanupReport(similar = pairs, limited = true).refreshed(setOf(b.path)) { it != c }
+        assertTrue(live.limited)
+        assertEquals(1, live.similar.size)
+        assertTrue(similarRequests(live.similar, setOf(b.path)).isEmpty())
+    }
 }
