@@ -26,17 +26,24 @@ internal fun List<DuplicateGroup>.requests(selected: Set<String>): List<TrashReq
 }
 
 // A path can occur in multiple comparisons. Never let a selection remove both
-// sides of any displayed pair, or submit the same source twice.
-internal fun similarRequests(pairs: List<SimilarPair>, selected: Set<String>): List<TrashRequest> {
+// sides of any pair. Use only a visible match as the reference, even after a preview
+// removes a 100-point match and leaves the same path in a lower-scoring pair.
+internal fun similarRequests(
+    pairs: List<SimilarPair>, selected: Set<String>, scores: Set<Int> = emptySet()
+): List<TrashRequest> {
     val requests = linkedMapOf<String, TrashRequest>()
-    for ((a, b) in pairs) {
+    val best = hashMapOf<String, Int>()
+    for ((a, b, score) in pairs) {
         if (a.path in selected && b.path in selected) return emptyList()
+        if (scores.isNotEmpty() && score !in scores) continue
         val item = when {
             a.path in selected -> a
             b.path in selected -> b
             else -> continue
         }
-        if (!item.favorite) requests[item.path] = TrashRequest(item, similarKeeper = if (a === item) b else a)
+        if (item.favorite || score <= (best[item.path] ?: -1)) continue
+        best[item.path] = score
+        requests[item.path] = TrashRequest(item, similarKeeper = if (a === item) b else a)
     }
     return requests.values.toList()
 }
