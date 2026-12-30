@@ -13,12 +13,15 @@ import org.fossify.gallery.databinding.ItemDuplicateHeadingBinding
 import org.fossify.gallery.extensions.loadImage
 import org.fossify.gallery.helpers.ROUNDED_CORNERS_SMALL
 import org.fossify.gallery.index.*
+import java.text.DateFormat
+import java.util.Date
 
 internal class SimilarAdapter(
     private val selected: Map<String, Long>,
     private val preview: (CleanupItem) -> Unit,
     private val toggle: (CleanupItem) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
     private class Header(val view: ItemDuplicateHeadingBinding) : RecyclerView.ViewHolder(view.root)
     private class Photo(val view: ItemDuplicateCopyBinding) : RecyclerView.ViewHolder(view.root)
 
@@ -53,7 +56,7 @@ internal class SimilarAdapter(
             name.setTextColor(text)
             folder.text = item.album
             folder.setTextColor(text)
-            modified.text = item.stamp.size.formatSize()
+            modified.text = date.format(Date(item.stamp.modified)) + " · " + item.stamp.size.formatSize()
             modified.setTextColor(text)
             context.loadImage(item.type, item.path, thumbnail, false, true, ROUNDED_CORNERS_SMALL, ObjectKey(item.stamp))
             preview.setColorFilter(accent)

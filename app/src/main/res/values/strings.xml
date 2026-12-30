@@ -463,8 +463,25 @@
     <string name="similar_partial">Partial results</string>
     <string name="similar_limit">Too many candidates. The scan stopped early. Choose fewer albums and try again.</string>
     <string name="similar_pair">Pair %1$d · Score %2$d / 100</string>
-    <string name="similar_warning">Similar photos can differ in details or animation frames. Preview the originals first. Selecting a file applies to every pair where it appears.</string>
+    <string name="similar_warning">Even a score of 100 can hide differences in details or animation frames. Each file is moved only once.</string>
     <string name="similar_keep">Keep one photo per pair. Deselect the other photo first.</string>
     <string name="similar_scanning">Similar photos · %1$d albums · %2$d × %2$d</string>
     <string name="similar_review">Review each pair before selecting. Tap the icon on the right to preview.</string>
+
+    <string name="similar_score">Score</string>
+    <string name="similar_filter">Filter by similarity score</string>
+    <string name="similar_all_scores">All scores</string>
+    <string name="similar_exact_score">Score %1$d</string>
+    <string name="similar_multiple_scores">%1$d scores</string>
+    <string name="similar_only_perfect">Only 100</string>
+    <string name="similar_score_count">Score %1$d (%2$d)</string>
+    <string name="similar_visible">Pairs · %1$d of %2$d · %3$d × %3$d</string>
+    <string name="similar_empty_filter">No remaining pairs at these scores. Change the filter to see other pairs.</string>
+    <string name="similar_change_filter">Changing scores will clear your selection of %1$d files. Continue?</string>
+    <string name="similar_batch_title">Batch select · %1$s (%2$d)</string>
+    <string name="similar_first_name">Keep first by filename</string>
+    <string name="similar_last_name">Keep last by filename</string>
+    <string name="similar_no_targets">Nothing to select. Favorites and conflicting matches are kept.</string>
+    <string name="similar_batch_summary">Selected %1$d files. Favorites and conflicting matches are kept.</string>
+    <string name="similar_targets">Cleanup scope · %1$s</string>
 </resources>

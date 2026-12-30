@@ -46,6 +46,9 @@ class GalleryCleanupActivity : SimpleActivity() {
     private val selected = hashMapOf<String, Long>()
     private var selectedBytes = 0L
     private val adapter = Results()
+    private var review: SimilarReview? = null
+    private var reviewTask = 0L
+    private var detailSide = 0
     private val similarAdapter = SimilarAdapter(selected, ::previewSimilar, ::toggleSimilar)
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) CleanupNotifications.show(applicationContext, CleanupTasks.state.value, force = true)
@@ -72,6 +75,9 @@ class GalleryCleanupActivity : SimpleActivity() {
             }
         }
         binding.similar.setOnClickListener { chooseSimilar { scan(CleanupMode.SIMILAR, it) } }
+        binding.scores.setOnClickListener { review?.let(::filterSimilar) }
+        binding.similarSort.setOnClickListener { review?.let(::sortSimilar) }
+        binding.similarBatch.setOnClickListener { review?.let(::batchSimilar) }
         binding.review.setOnClickListener { openReview() }
         binding.protect.setOnClickListener {
             chooseProtectedAlbums {
@@ -152,6 +158,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         }
         val same = displayed == state.id && (binding.results.adapter?.itemCount ?: 0) > 0
         if (displayed != state.id) clearResults(R.string.cleanup_waiting)
+        binding.similarActions.isVisible = false
         binding.trash.isEnabled = false
         binding.results.isVisible = false
         binding.status.setText(R.string.cleanup_waiting)
@@ -171,6 +178,12 @@ class GalleryCleanupActivity : SimpleActivity() {
         filter = state.filter
         displayed = state.id
         report = checked
+        if (state.similar != null) {
+            val previous = review?.takeIf { state.id == reviewTask }
+            reviewTask = state.id
+            detailSide = state.similar.detail.side
+            review = SimilarReview(checked.similar, previous?.scores.orEmpty(), previous?.order ?: SimilarOrder.SCORE_DESC)
+        }
         // A preview can change a favorite or remove the last unselected copy.
         if (same && selected.isNotEmpty()) {
             val valid = requests(checked, selected.keys)
@@ -178,25 +191,75 @@ class GalleryCleanupActivity : SimpleActivity() {
             valid.forEach { selected[it.item.path] = it.item.stamp.size }
             selectedBytes = selected.values.sum()
         }
-        val summary = if (state.similar != null) buildString {
-            append(getString(R.string.similar_found, checked.similar.size))
-            append(" · ").append(state.similar.detail.side).append(" × ").append(state.similar.detail.side)
-            if (checked.limited) append("\n").append(getString(R.string.similar_limit))
-            else if (checked.similar.isNotEmpty()) append("\n").append(getString(R.string.similar_review))
-        } else summary()
-        binding.status.text = if (checked.skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, checked.skipped)
-        when {
-            state.similar != null -> {
-                similarAdapter.pairs = checked.similar
-                if (binding.results.adapter !== similarAdapter) binding.results.adapter = similarAdapter
-            }
-            checked.stats != null -> binding.results.adapter = StorageUsageAdapter(checked.stats)
-            else -> adapter.submit()
+        if (state.similar != null) {
+            showSimilar(requireNotNull(review))
+        } else {
+            binding.status.text = withSkipped(summary())
+            if (checked.stats != null) binding.results.adapter = StorageUsageAdapter(checked.stats) else adapter.submit()
         }
         if (!same) binding.results.scrollToPosition(0)
         binding.trash.isEnabled = true
         binding.results.isVisible = true
         updateSelection()
+    }
+
+    private fun withSkipped(summary: String) = if (report.skipped == 0) summary
+        else "$summary\n" + getString(R.string.cleanup_skipped, report.skipped)
+
+    private fun showSimilar(current: SimilarReview) {
+        review = current
+        val visible = current.visible
+        binding.similarActions.isVisible = report.similar.isNotEmpty()
+        binding.scores.text = scoreLabel(current.scores)
+        binding.similarSort.text = orderLabel(current.order)
+        binding.similarBatch.isEnabled = visible.isNotEmpty()
+        binding.status.text = withSkipped(buildString {
+            append(getString(R.string.similar_visible, visible.size, report.similar.size, detailSide))
+            if (report.limited) append("\n").append(getString(R.string.similar_limit))
+            if (visible.isEmpty() && report.similar.isNotEmpty()) append("\n").append(getString(R.string.similar_empty_filter))
+            else if (visible.isNotEmpty() && !report.limited) append("\n").append(getString(R.string.similar_review))
+        })
+        similarAdapter.pairs = visible
+        if (binding.results.adapter !== similarAdapter) binding.results.adapter = similarAdapter
+    }
+
+    private fun filterSimilar(current: SimilarReview) {
+        chooseScores(current) { scores ->
+            if (scores == current.scores) return@chooseScores
+            fun change() {
+                if (review !== current || moving) return
+                selected.clear()
+                selectedBytes = 0
+                showSimilar(SimilarReview(report.similar, scores, current.order))
+                binding.results.scrollToPosition(0)
+                updateSelection()
+            }
+            if (selected.isEmpty()) change() else cleanupDialog()
+                .setMessage(getString(R.string.similar_change_filter, selected.size))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ -> change() }.showCleanupDialog()
+        }
+    }
+
+    private fun sortSimilar(current: SimilarReview) {
+        chooseSimilarOrder(current) { order ->
+            if (review !== current || moving || order == current.order) return@chooseSimilarOrder
+            showSimilar(SimilarReview(report.similar, current.scores, order))
+            binding.results.scrollToPosition(0)
+        }
+    }
+
+    private fun batchSimilar(current: SimilarReview) {
+        chooseSimilarPreset(current) { choices ->
+            if (review !== current || moving) return@chooseSimilarPreset
+            if (choices.isEmpty()) return@chooseSimilarPreset toast(R.string.similar_no_targets)
+            selected.clear()
+            selected.putAll(choices)
+            selectedBytes = selected.values.sum()
+            similarAdapter.notifyDataSetChanged()
+            updateSelection()
+            toast(getString(R.string.similar_batch_summary, selected.size))
+        }
     }
 
     private fun clearResults(message: Int) {
@@ -205,6 +268,8 @@ class GalleryCleanupActivity : SimpleActivity() {
         selected.clear()
         selectedBytes = 0
         binding.status.setText(message)
+        binding.similarActions.isVisible = false
+        review = review?.let { SimilarReview(emptyList(), it.scores, it.order) }
         similarAdapter.pairs = emptyList()
         adapter.submit()
         if (binding.results.adapter !== adapter) binding.results.adapter = adapter
@@ -325,7 +390,8 @@ class GalleryCleanupActivity : SimpleActivity() {
     }
 
     private fun requests(snapshot: CleanupReport, paths: Set<String>) =
-        if (snapshot.similar.isNotEmpty()) similarRequests(snapshot.similar, paths) else largeRequests(snapshot.large, paths)
+        if (snapshot.similar.isNotEmpty()) similarRequests(snapshot.similar, paths, review?.scores.orEmpty())
+        else largeRequests(snapshot.large, paths)
 
     private fun updateSelection() {
         binding.select.isVisible = selected.isNotEmpty()
@@ -339,15 +405,21 @@ class GalleryCleanupActivity : SimpleActivity() {
         if (!config.useRecycleBin) return toast(R.string.cleanup_disabled)
         val snapshot = report
         val paths = selected.keys.toSet()
-        val warning = getString(if (snapshot.similar.isNotEmpty()) R.string.similar_warning else R.string.cleanup_large_warning) + "\n\n"
+        val pending = requests(snapshot, paths)
+        if (pending.size != paths.size || pending.isEmpty()) return toast(R.string.cleanup_changed)
+        val warning = if (snapshot.similar.isEmpty()) getString(R.string.cleanup_large_warning) else {
+            val targets = pending.groupingBy { it.item.album }.eachCount().entries.joinToString("\n") { "${it.key} × ${it.value}" }
+            val scores = review?.scores.orEmpty()
+            val label = if (scores.size > 1) scores.sortedDescending().joinToString(", ") else scoreLabel(scores)
+            getString(R.string.similar_targets, label) + "\n" + targets + "\n\n" + getString(R.string.similar_warning)
+        }
         cleanupDialog()
-            .setMessage(warning + getString(R.string.cleanup_confirm, paths.size, selectedBytes.formatSize()))
+            .setMessage(warning + "\n\n" + getString(R.string.cleanup_confirm, paths.size, selectedBytes.formatSize()))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 handleDeletePasswordProtection {
                     if (!moving && !libraryIndex.cleanupLocked && snapshot === report && selected.keys == paths && scope == indexScope(persistentOnly = true)) {
-                        val requests = requests(snapshot, paths)
-                        if (requests.size == paths.size) move(requests) else toast(R.string.cleanup_changed)
+                        move(pending)
                     }
                 }
             }.showCleanupDialog()
