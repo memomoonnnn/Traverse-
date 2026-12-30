@@ -5,7 +5,7 @@ import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.favoritesDB
 import java.io.File
 
-internal enum class CleanupMode { STATS, DUPLICATES, LARGE }
+internal enum class CleanupMode { STATS, DUPLICATES, LARGE, SIMILAR }
 
 internal class CleanupReport(
     val stats: StorageStats? = null,
@@ -16,6 +16,11 @@ internal class CleanupReport(
     val limited: Boolean = false
 ) {
     val bytes = large.sumOf { it.stamp.size } + groups.sumOf { it.savings }
+
+    fun withoutMoved(paths: Set<String>) = CleanupReport(
+        similar = similar.filterNot { it.first.path in paths || it.second.path in paths },
+        skipped = skipped, limited = limited
+    )
 
     // Files can change outside the app. Keep other groups and take favorites from gallery.db.
     fun refreshed(favorites: Set<String>, valid: (CleanupItem) -> Boolean): CleanupReport {

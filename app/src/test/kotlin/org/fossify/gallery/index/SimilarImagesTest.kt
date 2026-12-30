@@ -73,7 +73,12 @@ class SimilarImagesTest {
         assertEquals(1, similarRequests(pairs, setOf(b.path)).size)
         assertTrue(similarRequests(pairs, setOf(a.path, b.path)).isEmpty())
         assertEquals(2, similarRequests(pairs, setOf(a.path, c.path)).size)
-        val live = CleanupReport(similar = pairs, limited = true).refreshed(setOf(b.path)) { it != c }
+        val report = CleanupReport(similar = pairs, limited = true)
+        val remaining = report.withoutMoved(setOf(a.path))
+        assertEquals(0, remaining.skipped)
+        assertEquals(pairs.last(), remaining.similar.single())
+        assertTrue(report.withoutMoved(setOf(b.path)).similar.isEmpty())
+        val live = report.refreshed(setOf(b.path)) { it != c }
         assertTrue(live.limited)
         assertEquals(1, live.similar.size)
         assertTrue(similarRequests(live.similar, setOf(b.path)).isEmpty())

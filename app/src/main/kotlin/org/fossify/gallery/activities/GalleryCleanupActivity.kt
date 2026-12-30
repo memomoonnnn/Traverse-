@@ -23,6 +23,7 @@ import org.fossify.commons.extensions.*
 import org.fossify.commons.helpers.IS_FROM_GALLERY
 import org.fossify.commons.helpers.NavigationIcon
 import org.fossify.gallery.R
+import org.fossify.gallery.adapters.SimilarAdapter
 import org.fossify.gallery.adapters.StorageUsageAdapter
 import org.fossify.gallery.databinding.ActivityGalleryCleanupBinding
 import org.fossify.gallery.databinding.ItemCleanupBinding
@@ -45,6 +46,7 @@ class GalleryCleanupActivity : SimpleActivity() {
     private val selected = hashMapOf<String, Long>()
     private var selectedBytes = 0L
     private val adapter = Results()
+    private val similarAdapter = SimilarAdapter(selected, ::previewSimilar, ::toggleSimilar)
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) CleanupNotifications.show(applicationContext, CleanupTasks.state.value, force = true)
     }
@@ -69,10 +71,11 @@ class GalleryCleanupActivity : SimpleActivity() {
                 CleanupTasks.state.collectLatest { render(it) }
             }
         }
+        binding.similar.setOnClickListener { chooseSimilar { scan(CleanupMode.SIMILAR, it) } }
         binding.review.setOnClickListener { openReview() }
         binding.protect.setOnClickListener {
             chooseProtectedAlbums {
-                if (CleanupTasks.state.value.mode == CleanupMode.DUPLICATES) CleanupTasks.clear()
+                if (CleanupTasks.state.value.mode in setOf(CleanupMode.DUPLICATES, CleanupMode.SIMILAR)) CleanupTasks.clear()
                 toast(R.string.dup_protect_saved)
             }
         }
@@ -80,7 +83,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.select.setOnClickListener {
             selected.clear()
             selectedBytes = 0
-            adapter.notifyDataSetChanged()
+            binding.results.adapter?.notifyDataSetChanged()
             updateSelection()
         }
         binding.trash.setOnClickListener { confirm() }
@@ -95,6 +98,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         super.onResume()
         setupTopAppBar(binding.appbar, NavigationIcon.Arrow)
         updateTextColors(binding.content)
+        binding.status.setTextColor(getProperTextColor())
         CleanupTasks.browsing(0)
     }
 
@@ -126,7 +130,8 @@ class GalleryCleanupActivity : SimpleActivity() {
                 binding.progress.max = state.total
                 binding.progress.progress = state.done
             }
-            binding.status.text = getString(message, state.done, state.total)
+            val label = state.similar?.let { getString(R.string.similar_scanning, it.albums.size, it.detail.side) + "\n" }.orEmpty()
+            binding.status.text = label + getString(message, state.done, state.total)
             return
         }
         val found = state.report
@@ -145,7 +150,7 @@ class GalleryCleanupActivity : SimpleActivity() {
             CleanupTasks.clear()
             return
         }
-        val same = displayed == state.id && adapter.itemCount > 0
+        val same = displayed == state.id && (binding.results.adapter?.itemCount ?: 0) > 0
         if (displayed != state.id) clearResults(R.string.cleanup_waiting)
         binding.trash.isEnabled = false
         binding.results.isVisible = false
@@ -168,14 +173,26 @@ class GalleryCleanupActivity : SimpleActivity() {
         report = checked
         // A preview can change a favorite or remove the last unselected copy.
         if (same && selected.isNotEmpty()) {
-            val valid = largeRequests(checked.large, selected.keys)
+            val valid = requests(checked, selected.keys)
             selected.clear()
             valid.forEach { selected[it.item.path] = it.item.stamp.size }
             selectedBytes = selected.values.sum()
         }
-        val summary = summary()
+        val summary = if (state.similar != null) buildString {
+            append(getString(R.string.similar_found, checked.similar.size))
+            append(" · ").append(state.similar.detail.side).append(" × ").append(state.similar.detail.side)
+            if (checked.limited) append("\n").append(getString(R.string.similar_limit))
+            else if (checked.similar.isNotEmpty()) append("\n").append(getString(R.string.similar_review))
+        } else summary()
         binding.status.text = if (checked.skipped == 0) summary else "$summary\n" + getString(R.string.cleanup_skipped, checked.skipped)
-        if (checked.stats == null) adapter.submit() else binding.results.adapter = StorageUsageAdapter(checked.stats)
+        when {
+            state.similar != null -> {
+                similarAdapter.pairs = checked.similar
+                if (binding.results.adapter !== similarAdapter) binding.results.adapter = similarAdapter
+            }
+            checked.stats != null -> binding.results.adapter = StorageUsageAdapter(checked.stats)
+            else -> adapter.submit()
+        }
         if (!same) binding.results.scrollToPosition(0)
         binding.trash.isEnabled = true
         binding.results.isVisible = true
@@ -188,6 +205,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         selected.clear()
         selectedBytes = 0
         binding.status.setText(message)
+        similarAdapter.pairs = emptyList()
         adapter.submit()
         if (binding.results.adapter !== adapter) binding.results.adapter = adapter
         updateSelection()
@@ -198,6 +216,7 @@ class GalleryCleanupActivity : SimpleActivity() {
         binding.progress.isIndeterminate = true
         binding.stats.isEnabled = !value
         binding.large.isEnabled = !value
+        binding.similar.isEnabled = !value
         binding.protect.isEnabled = !value
         binding.review.isEnabled = !value
         binding.duplicates.isEnabled = !moving
@@ -266,13 +285,13 @@ class GalleryCleanupActivity : SimpleActivity() {
         return getString(R.string.cleanup_large_summary, getString(label), filter.mib, report.large.size, report.bytes.formatSize())
     }
 
-    private fun scan(mode: CleanupMode) {
+    private fun scan(mode: CleanupMode, similar: SimilarOptions? = null) {
         if (moving) return
         if (!canReadIndex()) {
             clearResults(R.string.cleanup_permission)
             return
         }
-        if (!CleanupTasks.start(this, mode, filter)) return toast(R.string.cleanup_scan_busy)
+        if (!CleanupTasks.start(this, mode, filter, similar)) return toast(R.string.cleanup_scan_busy)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             val preferences = getPreferences(MODE_PRIVATE)
             if (!preferences.getBoolean("asked_notifications", false)) {
@@ -281,6 +300,32 @@ class GalleryCleanupActivity : SimpleActivity() {
             }
         }
     }
+
+    private fun previewSimilar(item: CleanupItem) {
+        if (!canReadIndex() || scope != indexScope(true) || item.album in protectedAlbums) {
+            return clearResults(R.string.cleanup_changed)
+        }
+        startActivity(Intent(this, ViewPagerActivity::class.java)
+            .putExtra(PATH, item.path).putExtra(SHOW_ALL, false).putExtra(IS_FROM_GALLERY, true))
+    }
+
+    private fun toggleSimilar(item: CleanupItem) {
+        if (item.favorite || moving) return
+        if (item.path in selected) {
+            selectedBytes -= selected.remove(item.path) ?: 0L
+        } else {
+            if (report.similar.any { (a, b) ->
+                    (a.path == item.path && b.path in selected) || (b.path == item.path && a.path in selected)
+                }) return toast(R.string.similar_keep)
+            selected[item.path] = item.stamp.size
+            selectedBytes += item.stamp.size
+        }
+        similarAdapter.notifyDataSetChanged()
+        updateSelection()
+    }
+
+    private fun requests(snapshot: CleanupReport, paths: Set<String>) =
+        if (snapshot.similar.isNotEmpty()) similarRequests(snapshot.similar, paths) else largeRequests(snapshot.large, paths)
 
     private fun updateSelection() {
         binding.select.isVisible = selected.isNotEmpty()
@@ -294,22 +339,25 @@ class GalleryCleanupActivity : SimpleActivity() {
         if (!config.useRecycleBin) return toast(R.string.cleanup_disabled)
         val snapshot = report
         val paths = selected.keys.toSet()
-        val warning = if (snapshot.large.isEmpty()) "" else getString(R.string.cleanup_large_warning) + "\n\n"
-        AlertDialog.Builder(this)
+        val warning = getString(if (snapshot.similar.isNotEmpty()) R.string.similar_warning else R.string.cleanup_large_warning) + "\n\n"
+        cleanupDialog()
             .setMessage(warning + getString(R.string.cleanup_confirm, paths.size, selectedBytes.formatSize()))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 handleDeletePasswordProtection {
                     if (!moving && !libraryIndex.cleanupLocked && snapshot === report && selected.keys == paths && scope == indexScope(persistentOnly = true)) {
-                        move(largeRequests(snapshot.large, paths))
+                        val requests = requests(snapshot, paths)
+                        if (requests.size == paths.size) move(requests) else toast(R.string.cleanup_changed)
                     }
                 }
-            }.show()
+            }.showCleanupDialog()
     }
 
     private fun move(requests: List<TrashRequest>) {
         moving = true
-        CleanupTasks.clear()
+        val review = CleanupTasks.state.value.takeIf { it.similar != null && it.id == displayed }
+        val removed = hashSetOf<String>()
+        if (review == null) CleanupTasks.clear()
         clearResults(R.string.cleanup_sync)
         binding.status.text = getString(R.string.cleanup_moving, 0, requests.size)
         busy(true)
@@ -317,14 +365,20 @@ class GalleryCleanupActivity : SimpleActivity() {
             val job = coroutineContext.job
             try {
                 val moved = withContext(Dispatchers.IO) {
-                    applicationContext.trash(requests, { job.ensureActive() }, progress = reporter(job, R.string.cleanup_moving))
+                    applicationContext.trash(requests, { job.ensureActive() },
+                        onMoved = { paths -> removed.addAll(paths) }, progress = reporter(job, R.string.cleanup_moving))
                 }
-                binding.status.text = getString(R.string.cleanup_moved, moved, requests.size - moved)
+                val message = getString(R.string.cleanup_moved, moved, requests.size - moved)
+                if (review == null) binding.status.text = message else toast(message)
             } catch (_: Exception) {
                 binding.status.setText(R.string.cleanup_move_failed)
             } finally {
                 moving = false
                 busy(false)
+                if (review != null && CleanupTasks.state.value === review) {
+                    if (removed.isNotEmpty()) CleanupTasks.removeSimilarResults(review, removed)
+                    else if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) render(review)
+                }
             }
         }
     }

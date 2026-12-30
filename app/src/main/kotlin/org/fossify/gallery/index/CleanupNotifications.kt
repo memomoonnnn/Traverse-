@@ -76,6 +76,7 @@ internal object CleanupNotifications {
         val open = PendingIntent.getActivity(app, ID, Intent(app, GalleryCleanupActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val mode = app.getString(when (state.mode) {
+            CleanupMode.SIMILAR -> R.string.similar_title
             CleanupMode.DUPLICATES -> R.string.cleanup_duplicates
             CleanupMode.LARGE -> R.string.cleanup_large
             CleanupMode.STATS -> R.string.cleanup_stats
@@ -123,6 +124,8 @@ internal object CleanupNotifications {
             when (state.mode) {
                 CleanupMode.STATS -> requireNotNull(report.stats).total.let { app.getString(R.string.cleanup_total, it.count, it.bytes.formatSize()) }
                 CleanupMode.LARGE -> app.getString(R.string.cleanup_notice_files, report.large.size, report.bytes.formatSize())
+                CleanupMode.SIMILAR -> app.getString(R.string.similar_found, report.similar.size) +
+                    if (report.limited) " · " + app.getString(R.string.similar_partial) else ""
                 CleanupMode.DUPLICATES -> if (report.groups.isEmpty()) app.getString(R.string.cleanup_empty)
                     else app.getString(R.string.cleanup_summary, report.groups.size, report.bytes.formatSize())
             }

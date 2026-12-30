@@ -323,7 +323,7 @@
 
     <string name="cleanup_title">Gallery cleanup</string>
     <string name="cleanup_duplicates">Find duplicates</string>
-    <string name="cleanup_intro">Check storage by folder, find exact duplicates or review large files. Favorites are protected. Files move to the recycle bin only after confirmation.</string>
+    <string name="cleanup_intro">Check storage by folder, find exact duplicates, compare similar photos in selected albums or review large files. Favorites are protected. Files move to the recycle bin only after confirmation.</string>
     <string name="cleanup_sync">Updating the media index…</string>
     <string name="cleanup_progress">Checked %1$d of %2$d</string>
     <string name="cleanup_pause">Pause</string>
@@ -436,4 +436,35 @@
     <string name="dup_review_scope">Apply to this content in all albums</string>
     <string name="dup_empty_filter">No matching groups</string>
     <string name="dup_day">Select by date</string>
+
+    <string name="similar_title">Similar photos</string>
+    <string name="similar_scope">Choose albums to compare</string>
+    <string name="similar_scope_hint">Select albums containing at least two images in total. Subfolders are separate. Protected albums are excluded.</string>
+    <string name="similar_last">Last scope</string>
+    <string name="similar_next">Next</string>
+    <string name="similar_edit">Edit albums</string>
+    <string name="similar_count">%1$d albums selected · about %2$d images</string>
+    <string name="similar_cost">The first scan may take a long time. Consider choosing fewer albums or scanning in batches.</string>
+    <string name="similar_start">Start scan</string>
+    <string-array name="similar_modes">
+        <item>Within each album</item><item>Between albums only</item><item>Within and between albums</item>
+    </string-array>
+    <string name="similar_detail">Comparison resolution</string>
+    <string-array name="similar_details">
+        <item>Quick · 64 × 64</item><item>Standard · 256 × 256</item><item>Fine · 512 × 512</item>
+    </string-array>
+    <string name="similar_detail_hint">Fine detects smaller local changes in variants. It takes more time and battery.</string>
+    <string name="similar_threshold">Minimum similarity score</string>
+    <string-array name="similar_thresholds">
+        <item>Strict · 98</item><item>Normal · 95</item><item>Broad · 90</item>
+    </string-array>
+    <string name="similar_hint">For resized or re-encoded images. Only still frames are compared. Even high scores may hide differences. Scanning pauses outside the app. Later scans reuse completed work.</string>
+    <string name="similar_found">%1$d similar pairs found</string>
+    <string name="similar_partial">Partial results</string>
+    <string name="similar_limit">Too many candidates. The scan stopped early. Choose fewer albums and try again.</string>
+    <string name="similar_pair">Pair %1$d · Score %2$d / 100</string>
+    <string name="similar_warning">Similar photos can differ in details or animation frames. Preview the originals first. Selecting a file applies to every pair where it appears.</string>
+    <string name="similar_keep">Keep one photo per pair. Deselect the other photo first.</string>
+    <string name="similar_scanning">Similar photos · %1$d albums · %2$d × %2$d</string>
+    <string name="similar_review">Review each pair before selecting. Tap the icon on the right to preview.</string>
 </resources>

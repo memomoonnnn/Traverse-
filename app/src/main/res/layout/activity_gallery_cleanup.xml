@@ -61,11 +61,14 @@
 
         <LinearLayout android:id="@+id/reviewActions" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button android:id="@+id/similar" style="?attr/borderlessButtonStyle"
+                android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:textAllCaps="false" android:text="@string/similar_title" />
             <Button android:id="@+id/review" style="?attr/borderlessButtonStyle"
-                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
                 android:textAllCaps="false" android:text="@string/dup_results" />
             <Button android:id="@+id/protect" style="?attr/borderlessButtonStyle"
-                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
                 android:textAllCaps="false" android:text="@string/dup_protect" />
         </LinearLayout>
 

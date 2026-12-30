@@ -9,7 +9,8 @@ import org.fossify.gallery.extensions.mediaDB
 import org.fossify.gallery.helpers.RECYCLE_BIN
 import java.io.File
 
-internal data class TrashRequest(val item: CleanupItem, val keeper: CleanupItem? = null, val digest: String? = null,
+internal data class TrashRequest(
+    val item: CleanupItem, val keeper: CleanupItem? = null, val digest: String? = null,
     val similarKeeper: CleanupItem? = null
 ) {
     init {
@@ -75,7 +76,8 @@ internal fun copyToBin(
 }
 
 internal fun Context.trash(
-    requests: List<TrashRequest>, checkActive: () -> Unit, run: DuplicateRun? = null, progress: (Int, Int) -> Unit
+    requests: List<TrashRequest>, checkActive: () -> Unit, run: DuplicateRun? = null,
+    onMoved: (List<String>) -> Unit = {}, progress: (Int, Int) -> Unit
 ): Int {
     val moved = arrayListOf<String>()
     val scope = indexScope()
@@ -105,6 +107,7 @@ internal fun Context.trash(
         }
     } finally {
         if (moved.isNotEmpty()) {
+            onMoved(moved)
             rescanPaths(moved)
             // Only successfully removed sources leave the saved review. External changes are
             // filtered on read without making an offline volume a permanent deletion.

@@ -287,7 +287,7 @@
 
     <string name="cleanup_title">图库优化</string>
     <string name="cleanup_duplicates">查找重复文件</string>
-    <string name="cleanup_intro">查看各目录占用，查找完全重复的图片和视频，或按体积筛选大文件。收藏受保护，确认后才会将所选文件移入回收站。</string>
+    <string name="cleanup_intro">查看各目录占用，查找完全重复的文件、指定相册中的相似图片或大文件。收藏受保护，确认后才会将所选文件移入回收站。</string>
     <string name="cleanup_sync">正在更新媒体索引…</string>
     <string name="cleanup_progress">已检查 %1$d / %2$d</string>
     <string name="cleanup_pause">暂停</string>
@@ -400,4 +400,35 @@
     <string name="dup_review_scope">应用于所有相册中的这组相同内容</string>
     <string name="dup_empty_filter">没有符合条件的重复组</string>
     <string name="dup_day">按日批选</string>
+
+    <string name="similar_title">相似图片</string>
+    <string name="similar_scope">选择要比较的相册</string>
+    <string name="similar_scope_hint">只查勾选目录中的图片，至少选两张。子目录需单独勾选，已保护的相册不参与。</string>
+    <string name="similar_last">上次范围</string>
+    <string name="similar_next">下一步</string>
+    <string name="similar_edit">修改范围</string>
+    <string name="similar_count">已选 %1$d 个相册，约 %2$d 张图片</string>
+    <string name="similar_cost">范围较大，首次扫描可能耗时较长。建议缩小范围，或分次扫描。</string>
+    <string name="similar_start">开始查找</string>
+    <string-array name="similar_modes">
+        <item>仅查各相册内部</item><item>仅比较不同相册</item><item>内部和跨相册都查</item>
+    </string-array>
+    <string name="similar_detail">候选图片比对精度</string>
+    <string-array name="similar_details">
+        <item>快速 · 64 × 64</item><item>标准 · 256 × 256</item><item>精细 · 512 × 512</item>
+    </string-array>
+    <string name="similar_detail_hint">差分图建议用精细档，更容易区分局部变化，耗时和耗电也会增加。</string>
+    <string name="similar_threshold">最低相似分</string>
+    <string-array name="similar_thresholds">
+        <item>严格 · 98 分</item><item>常规 · 95 分</item><item>宽松 · 90 分</item>
+    </string-array>
+    <string name="similar_hint">适合同图转码和缩放。只比较静态画面，分数高也可能有差异。离开应用会暂停，重扫可复用已完成的计算。</string>
+    <string name="similar_found">找到 %1$d 对相似图片</string>
+    <string name="similar_partial">仅显示部分结果</string>
+    <string name="similar_limit">候选过多，扫描提前结束。请缩小相册范围后重试。</string>
+    <string name="similar_pair">第 %1$d 对 · 相似分 %2$d / 100</string>
+    <string name="similar_warning">相似图片可能包含不同细节或动画帧，请预览原图后再清理。相同文件在多对结果中的选择会同步。</string>
+    <string name="similar_keep">每对至少保留一张，请先取消另一张的选择。</string>
+    <string name="similar_scanning">相似图片 · %1$d 个相册 · %2$d × %2$d</string>
+    <string name="similar_review">逐对核对后再选择，点击右侧图标预览原图。</string>
 </resources>

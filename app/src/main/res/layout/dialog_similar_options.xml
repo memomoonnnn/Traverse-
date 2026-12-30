@@ -1,0 +1,24 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingHorizontal="22dp" android:paddingVertical="8dp">
+        <TextView android:id="@+id/summary" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textStyle="bold" android:textSize="16sp" />
+        <TextView android:id="@+id/folders" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingVertical="6dp" android:textSize="13sp" />
+        <TextView android:id="@+id/warning" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/similar_cost" android:textStyle="bold" android:paddingVertical="6dp" />
+        <Spinner android:id="@+id/mode" android:layout_width="match_parent" android:layout_height="48dp"
+            android:entries="@array/similar_modes" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="10dp" android:textStyle="bold" android:text="@string/similar_detail" />
+        <Spinner android:id="@+id/detail" android:layout_width="match_parent" android:layout_height="48dp"
+            android:entries="@array/similar_details" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/similar_detail_hint" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="10dp" android:textStyle="bold" android:text="@string/similar_threshold" />
+        <Spinner android:id="@+id/threshold" android:layout_width="match_parent" android:layout_height="48dp"
+            android:entries="@array/similar_thresholds" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/similar_hint" />
+    </LinearLayout>
+</ScrollView>

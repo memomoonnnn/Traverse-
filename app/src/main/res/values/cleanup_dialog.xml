@@ -1,0 +1,16 @@
+<resources>
+    <style name="CleanupDialogLight" parent="Theme.AppCompat.Light.Dialog.Alert">
+        <item name="android:textColor">#202124</item>
+        <item name="android:textColorPrimary">#202124</item>
+        <item name="android:textColorSecondary">#45464A</item>
+        <item name="colorAccent">#354DAD</item>
+        <item name="android:colorAccent">#354DAD</item>
+    </style>
+    <style name="CleanupDialogDark" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:textColor">#F0F0F0</item>
+        <item name="android:textColorPrimary">#F0F0F0</item>
+        <item name="android:textColorSecondary">#DBDBDB</item>
+        <item name="colorAccent">#ADBAFF</item>
+        <item name="android:colorAccent">#ADBAFF</item>
+    </style>
+</resources>

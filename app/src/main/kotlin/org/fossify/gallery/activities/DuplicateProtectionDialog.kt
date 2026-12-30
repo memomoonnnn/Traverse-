@@ -2,7 +2,6 @@ package org.fossify.gallery.activities
 
 import android.widget.ArrayAdapter
 import android.widget.ListView
-import androidx.appcompat.app.AlertDialog
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -17,15 +16,16 @@ internal fun GalleryCleanupActivity.chooseProtectedAlbums(changed: () -> Unit) {
     val app = applicationContext
     val old = app.protectedAlbums
     val selected = old.toMutableSet()
-    val view = DialogDuplicateProtectionBinding.inflate(layoutInflater)
-    val adapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_multiple_choice)
+    val builder = cleanupDialog()
+    val view = DialogDuplicateProtectionBinding.inflate(android.view.LayoutInflater.from(builder.context))
+    val adapter = ArrayAdapter<String>(builder.context, android.R.layout.simple_list_item_multiple_choice)
     view.folders.adapter = adapter
     view.folders.choiceMode = ListView.CHOICE_MODE_MULTIPLE
     view.folders.setOnItemClickListener { _, _, position, _ ->
         val folder = requireNotNull(adapter.getItem(position))
         if (view.folders.isItemChecked(position)) selected.add(folder) else selected.remove(folder)
     }
-    val dialog = AlertDialog.Builder(this).setTitle(R.string.dup_protect)
+    val dialog = builder.setTitle(R.string.dup_protect)
         .setView(view.root)
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -34,7 +34,7 @@ internal fun GalleryCleanupActivity.chooseProtectedAlbums(changed: () -> Unit) {
                 app.protectedAlbums = selected
                 changed()
             }
-        }.show()
+        }.showCleanupDialog()
     val job = lifecycleScope.launch {
         val folders = try {
             withContext(Dispatchers.IO) {

@@ -23,7 +23,8 @@ internal data class CleanupState(
     val scope: String = "",
     val done: Int = 0,
     val total: Int = 0,
-    val report: CleanupReport? = null
+    val report: CleanupReport? = null,
+    val similar: SimilarOptions? = null
 )
 
 // Commands and publication run on Main. No Activity, View or callback into an old screen is retained.
@@ -98,13 +99,20 @@ internal object CleanupTasks : DefaultLifecycleObserver {
         if (control == null) mutable.value = CleanupState()
     }
 
-    fun start(context: Context, mode: CleanupMode, filter: LargeFilter): Boolean {
+    fun removeSimilarResults(task: CleanupState, moved: Set<String>) {
+        if (mutable.value !== task || task.similar == null || moved.isEmpty()) return
+        val report = task.report ?: return
+        mutable.value = task.copy(report = report.withoutMoved(moved))
+    }
+
+    fun start(context: Context, mode: CleanupMode, filter: LargeFilter, similar: SimilarOptions? = null): Boolean {
+        require((mode == CleanupMode.SIMILAR) == (similar != null))
         val app = context.applicationContext
         val index = app.libraryIndex
         if (control != null || !app.canReadIndex()) return false
         val current = CleanupControl(foreground).apply { delayMillis = browsingDelay }
-        val request = CleanupState(++sequence, current.phase, mode, filter, app.indexScope(true))
-        if (!index.beginCleanup()) return false
+        val request = CleanupState(++sequence, current.phase, mode, filter, app.indexScope(true), similar = similar)
+        if (similar == null && !index.beginCleanup()) return false
         control = current
         mutable.value = request
         job = main.launch {
@@ -118,7 +126,7 @@ internal object CleanupTasks : DefaultLifecycleObserver {
             } finally {
                 control = null
                 job = null
-                index.endCleanup()
+                if (similar == null) index.endCleanup()
                 mutable.value = if (current.phase == CleanupPhase.STOPPING) {
                     request.copy(phase = CleanupPhase.CANCELLED)
                 } else result
@@ -129,7 +137,7 @@ internal object CleanupTasks : DefaultLifecycleObserver {
 
     private fun runScan(app: Context, request: CleanupState, current: CleanupControl): CleanupReport {
         var last = 0L
-        val scan = StorageScan(app, current::cancelled) { done, total ->
+        val progress = { done: Int, total: Int ->
             val now = SystemClock.elapsedRealtime()
             if (now - last >= 350 || done == total) {
                 last = now
@@ -138,8 +146,15 @@ internal object CleanupTasks : DefaultLifecycleObserver {
                 }
             }
         }
+        val checkpoint = { if (current.cancelled()) throw CancellationException() }
+        request.similar?.let { options ->
+            return SimilarScan(app, options, request.scope, checkpoint, progress).run()
+                .checked(app, request.scope, checkpoint)
+        }
+        val scan = StorageScan(app, current::cancelled, progress)
         scan.prepare()
         val report = when (request.mode) {
+            CleanupMode.SIMILAR -> error("Missing album scope")
             CleanupMode.STATS -> CleanupReport(stats = scan.statistics(), skipped = scan.skipped)
             CleanupMode.DUPLICATES -> CleanupReport(groups = scan.duplicates(), skipped = scan.skipped)
             CleanupMode.LARGE -> CleanupReport(large = scan.large(request.filter), skipped = scan.skipped)
