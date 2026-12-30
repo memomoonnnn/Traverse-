@@ -386,7 +386,7 @@
     <string name="dup_discard">清空当前选择并返回？</string>
     <string name="dup_unselect">清空并返回</string>
     <string name="dup_destination">将清理以下相册中的所选副本</string>
-    <string name="dup_guide">点击选择，长按滑动连续选择，右侧眼睛预览。</string>
+    <string name="dup_guide">点击选择，长按滑动连续选择。按住眼睛预览，轻点打开。</string>
 
     <string name="dup_every">全部状态</string>
     <string name="dup_pending">未审阅</string>
@@ -430,7 +430,7 @@
     <string name="similar_warning">100 分也可能存在细节或动画帧差异。同一文件在多对结果中只清理一次。</string>
     <string name="similar_keep">每对至少保留一张，请先取消另一张的选择。</string>
     <string name="similar_scanning">相似图片 · %1$d 个相册 · %2$d × %2$d</string>
-    <string name="similar_review">逐对核对后再选择，点击右侧图标预览原图。</string>
+    <string name="similar_review">按住右侧眼睛预览，松手关闭，轻点打开。</string>
 
     <string name="similar_score">相似分</string>
     <string name="similar_filter">按相似分筛选</string>

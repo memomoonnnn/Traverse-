@@ -29,7 +29,7 @@ class DuplicateReviewActivity : SimpleActivity() {
     private val binding by viewBinding(ActivityDuplicateReviewBinding::inflate)
     private val layout = LinearLayoutManager(this)
     private val selection = DuplicateSelection()
-    private val adapter = DuplicateAdapter(selection, ::preview, ::updateSelection)
+    private val adapter = DuplicateAdapter(selection, ::preview, ::updateSelection) { snapshot.run.scope }
     private var section: DuplicateSection? = null
     private var folders = emptyList<String>()
     private var reference = 0

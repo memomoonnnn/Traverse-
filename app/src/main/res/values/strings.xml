@@ -422,7 +422,7 @@
     <string name="dup_discard">Clear selection and go back?</string>
     <string name="dup_unselect">Clear and go back</string>
     <string name="dup_destination">Selected albums for cleanup</string>
-    <string name="dup_guide">Tap to select, hold and drag to select several, or tap the eye to preview.</string>
+    <string name="dup_guide">Tap to select or hold and drag. Hold the eye to preview, tap to open.</string>
 
     <string name="dup_every">All statuses</string>
     <string name="dup_pending">Pending</string>
@@ -466,7 +466,7 @@
     <string name="similar_warning">Even a score of 100 can hide differences in details or animation frames. Each file is moved only once.</string>
     <string name="similar_keep">Keep one photo per pair. Deselect the other photo first.</string>
     <string name="similar_scanning">Similar photos · %1$d albums · %2$d × %2$d</string>
-    <string name="similar_review">Review each pair before selecting. Tap the icon on the right to preview.</string>
+    <string name="similar_review">Hold the eye to preview, release to close. Tap to open.</string>
 
     <string name="similar_score">Score</string>
     <string name="similar_filter">Filter by similarity score</string>

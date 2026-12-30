@@ -27,7 +27,8 @@ internal sealed interface ReviewRow {
 internal class DuplicateAdapter(
     val selection: DuplicateSelection,
     val preview: (CleanupItem) -> Unit,
-    val changed: () -> Unit
+    val changed: () -> Unit,
+    private val scope: () -> String
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var drag: DuplicateDrag? = null
     var readOnly = false
@@ -161,8 +162,7 @@ internal class DuplicateAdapter(
         thumbnail.isVisible = row.thumbnail
         if (row.thumbnail) context.loadImage(item.type, item.path, thumbnail, false, true, ROUNDED_CORNERS_SMALL, ObjectKey(item.stamp))
         preview.setColorFilter(accent)
-        preview.contentDescription = context.getString(R.string.dup_preview) + " " + name.text
-        preview.setOnClickListener { this@DuplicateAdapter.preview(item) }
+        preview.bind(item, scope(), this@DuplicateAdapter.preview)
         paint(cell, item, accent, text)
         pick.setOnLongClickListener {
             if (drag?.begin(row.group, item) == true) {

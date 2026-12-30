@@ -19,7 +19,8 @@ import java.util.Date
 internal class SimilarAdapter(
     private val selected: Map<String, Long>,
     private val preview: (CleanupItem) -> Unit,
-    private val toggle: (CleanupItem) -> Unit
+    private val toggle: (CleanupItem) -> Unit,
+    private val scope: () -> String
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private val date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
     private class Header(val view: ItemDuplicateHeadingBinding) : RecyclerView.ViewHolder(view.root)
@@ -60,8 +61,7 @@ internal class SimilarAdapter(
             modified.setTextColor(text)
             context.loadImage(item.type, item.path, thumbnail, false, true, ROUNDED_CORNERS_SMALL, ObjectKey(item.stamp))
             preview.setColorFilter(accent)
-            preview.contentDescription = context.getString(R.string.dup_preview) + " " + name.text
-            preview.setOnClickListener { this@SimilarAdapter.preview(item) }
+            preview.bind(item, scope(), this@SimilarAdapter.preview)
             root.setBackgroundColor(if (chosen) ColorUtils.setAlphaComponent(accent, 44) else Color.TRANSPARENT)
             check.isChecked = chosen
             check.isEnabled = !item.favorite

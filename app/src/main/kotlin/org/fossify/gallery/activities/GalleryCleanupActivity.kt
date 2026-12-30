@@ -49,7 +49,7 @@ class GalleryCleanupActivity : SimpleActivity() {
     private var review: SimilarReview? = null
     private var reviewTask = 0L
     private var detailSide = 0
-    private val similarAdapter = SimilarAdapter(selected, ::previewSimilar, ::toggleSimilar)
+    private val similarAdapter = SimilarAdapter(selected, ::previewSimilar, ::toggleSimilar) { scope }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) CleanupNotifications.show(applicationContext, CleanupTasks.state.value, force = true)
     }
