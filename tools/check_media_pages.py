@@ -95,7 +95,7 @@ def check(count):
                    (("/a", f"{i}.jpg", f"/a/{i}.jpg", "/a", i % 37, i % 29, i, i) for i in range(count)))
     db.execute("INSERT INTO files(folder, full_path, date_taken) VALUES('/other', '/other/b', 0)")
     # Upgrade a populated v1 database using the app's migration statements.
-    assert len(MIGRATION) == 10
+    assert len(MIGRATION) == 12
     with db:
         for statement in MIGRATION:
             db.execute(statement)
@@ -105,6 +105,23 @@ def check(count):
     print(count, "legacy", legacy, flush=True)
     check_date_orders(db, expected)
     check_storage(db, count)
+    sql = Path(__file__).resolve().parents[1].joinpath(
+        "app/src/main/kotlin/org/fossify/gallery/index/IndexDatabase.kt").read_text()
+    query = re.search(r'@Query\("""(SELECT files.fileKey, filename, full_path, size, version, aspect, colors .*?)"""', sql, re.S)[1]
+    db.execute("INSERT INTO image_signatures VALUES(1, 'v1', 1.25, zeroblob(256))")
+    db.execute("INSERT INTO image_scores VALUES('pair', 98)")
+    args = dict(folder="/a", after="", type=1)
+    plan = db.execute("EXPLAIN QUERY PLAN " + query, args).fetchall()
+    assert "SEARCH files USING INDEX by_name" in str(plan) and "TEMP" not in str(plan), plan
+    found = 0
+    while rows := db.execute(query, args).fetchall():
+        for row in rows:
+            assert row[2].startswith("/a/")
+            assert row[4:] == (("v1", 1.25, bytes(256)) if row[0] == 1 else (None, None, None))
+        found += len(rows)
+        args["after"] = rows[-1][1]
+    assert found == count - count // 13
+    print(count, "similarity pages OK", flush=True)
     db.close()
 
 

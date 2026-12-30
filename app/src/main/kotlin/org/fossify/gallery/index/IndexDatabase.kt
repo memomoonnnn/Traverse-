@@ -124,6 +124,31 @@ abstract class IndexDao {
     @Query("DELETE FROM file_digests WHERE NOT EXISTS (SELECT 1 FROM files WHERE full_path = file_digests.path)")
     abstract fun pruneDigests()
 
+    @Query("""SELECT files.folder, COUNT(*) AS total FROM files JOIN albums ON albums.folder = files.folder
+        WHERE albums.scope = :scope AND files.type = :type AND files.size > 0 GROUP BY files.folder""")
+    abstract fun imageAlbums(scope: String, type: Int): List<DuplicateAlbum>
+
+    @Query("""SELECT files.fileKey, filename, full_path, size, version, aspect, colors FROM files
+        LEFT JOIN image_signatures ON files.fileKey = image_signatures.fileKey
+        WHERE folder = :folder AND filename > :after AND type = :type AND size > 0
+        ORDER BY filename LIMIT 128""")
+    abstract fun imagePage(folder: String, after: String, type: Int): List<ImageRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun saveSignatures(rows: List<CachedSignature>)
+
+    @Query("SELECT score FROM image_scores WHERE identity = :key")
+    abstract fun score(key: String): Int?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun saveScores(rows: List<CachedScore>)
+
+    @Query("DELETE FROM image_scores WHERE rowid IN (SELECT rowid FROM image_scores ORDER BY rowid DESC LIMIT -1 OFFSET 40000)")
+    abstract fun trimScores()
+
+    @Query("DELETE FROM image_signatures WHERE NOT EXISTS (SELECT 1 FROM files WHERE files.fileKey = image_signatures.fileKey)")
+    abstract fun pruneSignatures()
+
     @Query("SELECT * FROM branches")
     abstract fun branches(): List<Branch>
 
@@ -210,7 +235,8 @@ abstract class IndexDao {
 }
 
 @Database(entities = [AlbumRow::class, FileRow::class, Branch::class, SyncState::class, FileDigest::class,
-    DuplicateRun::class, DuplicateAlbum::class, DuplicateFile::class, DuplicateReview::class], version = 4, exportSchema = false)
+    DuplicateRun::class, DuplicateAlbum::class, DuplicateFile::class, DuplicateReview::class,
+    CachedSignature::class, CachedScore::class], version = 5, exportSchema = false)
 abstract class IndexDatabase : RoomDatabase() {
     abstract fun index(): IndexDao
     abstract fun duplicates(): DuplicateDao
@@ -241,6 +267,13 @@ abstract class IndexDatabase : RoomDatabase() {
             }
         }
 
+        private val migration4To5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE image_signatures (fileKey INTEGER NOT NULL PRIMARY KEY, version TEXT NOT NULL, aspect REAL NOT NULL, colors BLOB NOT NULL)")
+                db.execSQL("CREATE TABLE image_scores (identity TEXT NOT NULL PRIMARY KEY, score INTEGER NOT NULL)")
+            }
+        }
+
         @Volatile private var resetInProcess = false
         @Volatile private var instance: IndexDatabase? = null
 
@@ -251,7 +284,7 @@ abstract class IndexDatabase : RoomDatabase() {
             instance ?: run {
                 if (!resetInProcess) files(context).recover()
                 Room.databaseBuilder(context.applicationContext, IndexDatabase::class.java, IndexFiles.NAME)
-                    .addMigrations(migration1To2, migration2To3, migration3To4)
+                    .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
                     .build().also { instance = it }
             }
         }
